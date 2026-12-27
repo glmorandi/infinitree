@@ -11,6 +11,7 @@ mod scene;
 mod settings;
 mod textures;
 mod tree;
+mod wind;
 mod world;
 
 use bevy::asset::AssetMetaCheck;
@@ -262,7 +263,7 @@ fn main() {
         .insert_resource(settings)
         .insert_resource(device)
         .insert_resource(menu)
-        .add_plugins((scene::ScenePlugin, world::WorldPlugin, hud::HudPlugin, audio::AudioPlugin, menu::MenuPlugin, feel::FeelPlugin, quality::QualityPlugin))
+        .add_plugins((scene::ScenePlugin, world::WorldPlugin, hud::HudPlugin, audio::AudioPlugin, menu::MenuPlugin, feel::FeelPlugin, quality::QualityPlugin, wind::WindPlugin))
         .add_systems(Update, (earn, fit_ui, keep_settings, loaded, resize_canvas))
 
         .run();

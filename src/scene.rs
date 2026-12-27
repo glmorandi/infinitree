@@ -12,6 +12,7 @@ use crate::Game;
 use crate::settings::{self, Settings};
 use crate::textures::{Surface, Textures};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
+use crate::wind::{Meadow, Wind};
 
 /// On-screen height of the tree per stage. Real scale is faked with camera and scenery.
 pub const DISPLAY_HEIGHT: [f32; 7] = [0.55, 2.2, 6.0, 14.0, 20.0, 25.0, 30.0];
@@ -128,8 +129,10 @@ fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palet
             d.colors.push(c);
         };
         if head {
+            let color = [color[0], color[1], color[2], 0.6];
             let centre = base + lean;
-            vertex(centre + Vec3::Y * width * 0.3, linear([255, 196, 60]));
+            let heart = linear([255, 196, 60]);
+            vertex(centre + Vec3::Y * width * 0.3, [heart[0], heart[1], heart[2], 0.6]);
             for k in 0..10 {
                 let a = turn + k as f32 / 10.0 * std::f32::consts::TAU;
                 let reach = if k % 2 == 0 { width * 1.15 } else { width * 0.45 };
@@ -139,13 +142,13 @@ fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palet
                 d.indices.extend([n, n + 1 + k, n + 1 + (k + 1) % 10]);
             }
         } else {
-            let tint = |k: f32| [color[0] * k, color[1] * k, color[2] * k, 1.0];
+            let tint = |k: f32, free: f32| [color[0] * k, color[1] * k, color[2] * k, free];
             let across = side.cross(Vec3::Y);
             for (k, (shift, bend)) in [(Vec3::ZERO, Vec3::ZERO), (side * 2.5, side * 4.0 - across * 2.0), (across * 2.5 - side, across * 3.0 - side * 3.0)].into_iter().enumerate() {
                 let tall = 1.0 - k as f32 * 0.2;
-                vertex(base + shift - side, tint(0.62));
-                vertex(base + shift + side, tint(0.62));
-                vertex(base + shift + bend + lean * tall, tint(1.3));
+                vertex(base + shift - side, tint(0.62, 0.0));
+                vertex(base + shift + side, tint(0.62, 0.0));
+                vertex(base + shift + bend + lean * tall, tint(1.3, 1.0));
                 let m = n + 3 * k as u32;
                 d.indices.extend([m, m + 1, m + 2]);
             }
@@ -265,6 +268,7 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut meadows: ResMut<Assets<Meadow>>,
     game: Res<Game>,
 ) {
     let textures = Textures::paint(&mut images, game.mobile);
@@ -274,7 +278,7 @@ fn setup(
         ..base
     };
     let matte = StandardMaterial { perceptual_roughness: 1.0, reflectance: 0.08, ..default() };
-    let soft = materials.add(StandardMaterial { cull_mode: None, ..matte.clone() });
+    let soft = meadows.add(Meadow { base: StandardMaterial { cull_mode: None, ..matte.clone() }, extension: Wind::default() });
     // The textures average below white; the tint brings the palette back.
     let lift = Color::linear_rgb(1.18, 1.18, 1.18);
     let wood = materials.add(textured(StandardMaterial { base_color: lift, perceptual_roughness: 0.92, ..matte.clone() }, &textures.bark));
@@ -510,6 +514,7 @@ fn graphics(
     bumps: Res<Bumps>,
     mut look: ResMut<Look>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut meadows: ResMut<Assets<Meadow>>,
     camera: Single<Entity, With<Camera3d>>,
     mut sun: Single<&mut DirectionalLight>,
     mut extras: Query<&mut Visibility, With<Extra>>,
@@ -529,6 +534,10 @@ fn graphics(
         if let Some(mut m) = materials.get_mut(material) {
             m.normal_map_texture = settings.detail.then(|| normal.clone());
         }
+    }
+    let wind = if settings.reduce_motion { 0.0 } else { 0.022 };
+    for (_, meadow) in meadows.iter_mut() {
+        meadow.extension.strength.x = wind;
     }
     for mut visibility in &mut extras {
         *visibility = if low { Visibility::Hidden } else { Visibility::Inherited };
