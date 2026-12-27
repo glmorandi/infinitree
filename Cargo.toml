@@ -25,7 +25,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Location", "Navigator", "Storage", "Window"] }
+web-sys = { version = "0.3", features = ["Document", "Element", "Location", "Navigator", "Storage", "Window"] }
 
 # Fast enough to play in development without recompiling Bevy slowly.
 [profile.dev.package."*"]

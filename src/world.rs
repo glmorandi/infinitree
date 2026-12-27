@@ -6,7 +6,8 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use crate::Game;
-use crate::scene::{DISPLAY_HEIGHT, Look, to_mesh};
+use crate::settings::{self, Settings};
+use crate::scene::{DISPLAY_HEIGHT, Look, daylight, to_mesh};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
 
 /// Sent after every purchase, to celebrate it around the tree.
@@ -42,6 +43,10 @@ struct Spark {
     life: f32,
 }
 
+/// A leaf on its way down; the number sets where and when.
+#[derive(Component)]
+struct Falling(f32);
+
 #[derive(Component)]
 struct Zenith;
 
@@ -66,8 +71,8 @@ pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Bought>()
-            .add_systems(Startup, (sky, helpers))
-            .add_systems(Update, (tint, join, animate, flap, burst, sparks));
+            .add_systems(Startup, (sky, helpers, leaves))
+            .add_systems(Update, (tint, join, animate, flap, burst, sparks, fall));
     }
 }
 
@@ -108,7 +113,7 @@ fn dome() -> Mesh {
             let a = s as f32 / SIDES as f32 * TAU;
             d.positions.push([a.cos() * elevation.cos() * 400.0, elevation.sin() * 400.0 - 12.0, a.sin() * elevation.cos() * 400.0]);
             d.normals.push([0.0, -1.0, 0.0]);
-            d.colors.push([1.0, 1.0, 1.0, (up * 2.2).min(1.0).powf(1.4)]);
+            d.colors.push([1.0, 1.0, 1.0, (up * 4.5).min(1.0).powf(1.2)]);
         }
     }
     for ring in 0..RINGS {
@@ -168,9 +173,13 @@ fn sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: 
 }
 
 /// Zenith, sun and mountains follow the stage.
+#[allow(clippy::too_many_arguments)]
 fn tint(
     look: Res<Look>,
     clear: Res<ClearColor>,
+    time: Res<Time>,
+    settings: Res<Settings>,
+    sun_material: Single<&MeshMaterial3d<StandardMaterial>, With<Sun>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     zenith: Single<&MeshMaterial3d<StandardMaterial>, With<Zenith>>,
     mut sun: Single<&mut Transform, (With<Sun>, Without<Mountain>)>,
@@ -192,8 +201,17 @@ fn tint(
         by_stage([0.52, 0.47, 0.42, 0.36, 0.28, 0.02, 0.01], g),
         by_stage([0.82, 0.82, 0.76, 0.70, 0.66, 0.10, 0.08], g),
     );
+    let (golden, night) = daylight(if settings.day_cycle { time.elapsed_secs() } else { 0.0 }, g);
+    let top = top.mix(&Color::srgb(0.38, 0.36, 0.66), golden * 0.7).mix(&Color::srgb(0.03, 0.05, 0.16), night);
+    // By night the sun gives way to a pale moon.
+    if let Some(mut m) = materials.get_mut(&sun_material.0) {
+        m.base_color = Color::linear_rgb(9.0, 6.5, 3.5)
+            .mix(&Color::linear_rgb(12.0, 5.0, 1.8), golden)
+            .mix(&Color::linear_rgb(2.4, 2.7, 3.4), night);
+    }
+    sun.translation.y = 58.0 - 30.0 * golden;
     if let Some(mut m) = materials.get_mut(&zenith.0) {
-        m.base_color = top;
+        m.base_color = Color::LinearRgba((top.to_linear() * (1.3 - 0.3 * night)).with_alpha(1.0));
     }
     sun.scale = Vec3::splat(6.0 * (1.0 - ((g - 3.8) / 0.8).clamp(0.0, 1.0)).max(0.001));
     let gone = ((g - 3.0) / 0.5).clamp(0.0, 1.0);
@@ -447,9 +465,48 @@ fn helpers(
     }
 }
 
+fn leaves(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, game: Res<Game>) {
+    let mesh = meshes.add(wing_mesh(1.0, 0.45, 0.45));
+    let colours = [[214, 164, 62], [186, 190, 74], [212, 122, 54]]
+        .map(|[r, g, b]| materials.add(StandardMaterial { base_color: Color::srgb_u8(r, g, b), cull_mode: None, perceptual_roughness: 0.9, ..default() }));
+    let count = if game.mobile { 10 } else { 24 };
+    for i in 0..count {
+        commands.spawn((
+            Falling(i as f32 / count as f32),
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(colours[i % 3].clone()),
+            Transform::default(),
+            Visibility::Hidden,
+            NotShadowCaster,
+        ));
+    }
+}
+
+/// Leaves let go of the crown once there is one, until the tree leaves the earth.
+fn fall(look: Res<Look>, time: Res<Time>, settings: Res<Settings>, mut q: Query<(&Falling, &mut Transform, &mut Visibility)>) {
+    let g = look.shown;
+    let calm = settings.reduce_motion || settings.level == settings::Quality::Low;
+    let shown = if !calm && g > 0.7 && g < 3.8 { Visibility::Inherited } else { Visibility::Hidden };
+    let h = by_stage(DISPLAY_HEIGHT, g);
+    let s = time.elapsed_secs();
+    for (leaf, mut t, mut visibility) in &mut q {
+        visibility.set_if_neq(shown);
+        let k = (s / 11.0 + leaf.0 * 7.31).fract();
+        let a = leaf.0 * TAU * 5.0 + (s / 11.0 + leaf.0 * 7.31).floor() * 2.4;
+        let r = h * (0.12 + (leaf.0 * 13.7).fract() * 0.3) + (s * 0.9 + a).sin() * h * 0.05;
+        t.translation = Vec3::new(a.cos() * r + k * h * 0.15, h * 0.8 * (1.0 - k), a.sin() * r);
+        t.rotation = Quat::from_euler(EulerRot::YXZ, s * 0.7 + a, (s * 1.9 + a).sin() * 0.9, (s * 1.3 + a).cos() * 0.9);
+        // Grows in as it lets go and melts into the grass.
+        t.scale = Vec3::splat(0.016 * h.sqrt().max(0.7) * (k * 8.0).min(1.0) * ((1.0 - k) * 8.0).min(1.0));
+    }
+}
+
 /// Shows each helper once it has joined.
 fn join(game: Res<Game>, look: Res<Look>, time: Res<Time>, mut q: Query<(&mut Joins, &mut Visibility, Has<FarTree>)>) {
     for (mut joins, mut visibility, far) in &mut q {
+        if game.economy.helpers <= joins.helper {
+            joins.age = 0.0;
+        }
         let here = game.economy.helpers > joins.helper && !(far && look.shown > 3.1);
         visibility.set_if_neq(if here { Visibility::Inherited } else { Visibility::Hidden });
         if here {
@@ -503,24 +560,48 @@ fn flap(time: Res<Time>, mut q: Query<(&Wing, &ChildOf, &mut Transform)>) {
     }
 }
 
-/// A ring of light leaves the crown when something is bought.
-fn burst(mut commands: Commands, mut bought: MessageReader<Bought>, look: Res<Look>, spark: Res<SparkLook>, mut rng: Local<u64>) {
-    if bought.read().count() == 0 {
+/// A ring of light for every purchase, and a fountain of them for a new stage.
+#[allow(clippy::too_many_arguments)]
+fn burst(
+    mut commands: Commands,
+    mut bought: MessageReader<Bought>,
+    mut look: ResMut<Look>,
+    game: Res<Game>,
+    spark: Res<SparkLook>,
+    settings: Res<Settings>,
+    mut rng: Local<u64>,
+    mut seen: Local<usize>,
+) {
+    let stage = game.economy.stage() + usize::from(game.economy.ended());
+    // The first frame only remembers where a loaded game already is.
+    let advanced = *seen != 0 && stage > *seen;
+    *seen = stage;
+    let mut rings: Vec<(f32, u32, f32)> = Vec::new();
+    if bought.read().count() > 0 {
+        rings.push((0.65, 26, 1.2));
+    }
+    if advanced {
+        look.cheer = 1.0;
+        rings.extend([(0.1, 48, 3.0), (0.5, 48, 3.6), (0.95, 48, 4.2)]);
+    }
+    if settings.reduce_motion {
         return;
     }
     let h = by_stage(DISPLAY_HEIGHT, look.shown);
-    *rng += 1;
-    let mut r = Rng(*rng);
-    for i in 0..26 {
-        let a = i as f32 / 26.0 * TAU;
-        let out = Vec3::new(a.cos(), r.range(-0.2, 0.9), a.sin());
-        commands.spawn((
-            Spark { velocity: out * h * r.range(0.3, 0.55), life: 1.2 },
-            Mesh3d(spark.mesh.clone()),
-            MeshMaterial3d(spark.material.clone()),
-            Transform::from_translation(Vec3::Y * h * 0.65).with_scale(Vec3::splat(0.012 * h.max(0.8))),
-            NotShadowCaster,
-        ));
+    for (height, count, life) in rings {
+        *rng += 1;
+        let mut r = Rng(*rng);
+        for i in 0..count {
+            let a = i as f32 / count as f32 * TAU;
+            let out = Vec3::new(a.cos(), r.range(-0.2, 0.9), a.sin());
+            commands.spawn((
+                Spark { velocity: out * h * r.range(0.3, 0.55) / life.sqrt(), life },
+                Mesh3d(spark.mesh.clone()),
+                MeshMaterial3d(spark.material.clone()),
+                Transform::from_translation(Vec3::Y * h * height).with_scale(Vec3::splat(0.012 * h.max(0.8))),
+                NotShadowCaster,
+            ));
+        }
     }
 }
 
@@ -529,7 +610,7 @@ fn sparks(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Sp
     for (entity, mut spark, mut t) in &mut q {
         spark.life -= dt;
         t.translation += spark.velocity * dt;
-        t.scale *= 1.0 - (dt * 1.4).min(0.5);
+        t.scale *= 1.0 - (dt * 1.4 / spark.life.max(1.0)).min(0.5);
         if spark.life <= 0.0 {
             commands.entity(entity).despawn();
         }
