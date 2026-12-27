@@ -427,9 +427,9 @@ fn helpers(
     }
 
     // 9: spiral galaxies
-    let dust = materials.add(unlit(Color::linear_rgb(2.6, 2.6, 2.6)));
+    let dust = materials.add(unlit(Color::linear_rgb(1.2, 1.2, 1.2)));
     for (i, (at, radius)) in [(Vec3::new(-105.0, 75.0, -180.0), 42.0), (Vec3::new(120.0, 100.0, -200.0), 34.0), (Vec3::new(95.0, -5.0, -170.0), 24.0)].into_iter().enumerate() {
-        let rim = [Vec3::new(0.45, 0.6, 1.0), Vec3::new(0.8, 0.45, 1.0), Vec3::new(0.4, 0.95, 0.9)][i];
+        let rim = [Vec3::new(0.15, 0.3, 1.0), Vec3::new(0.6, 0.15, 1.0), Vec3::new(0.1, 0.8, 0.7)][i];
         let mesh = spiral(&mut rng, 2400 / detail, radius, rim);
         let galaxy = joins(&mut commands, 9, Motion::Spin(0.02 + i as f32 * 0.008));
         commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(dust.clone()), Transform::from_rotation(Quat::from_rotation_x(0.5 - i as f32 * 0.4)), NotShadowCaster, ChildOf(galaxy)));

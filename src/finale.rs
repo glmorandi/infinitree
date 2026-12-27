@@ -109,10 +109,10 @@ impl Plugin for FinalePlugin {
 }
 
 fn universes(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, game: Res<Game>) {
-    let glow = materials.add(StandardMaterial { base_color: Color::linear_rgb(2.2, 2.2, 2.2), unlit: true, fog_enabled: false, cull_mode: None, ..default() });
+    let glow = materials.add(StandardMaterial { base_color: Color::linear_rgb(0.9, 0.9, 0.9), unlit: true, fog_enabled: false, cull_mode: None, ..default() });
     let mut rng = Rng(91);
     let dots = if game.mobile { 300 } else { 700 };
-    let rims = [Vec3::new(0.45, 0.6, 1.0), Vec3::new(0.8, 0.45, 1.0), Vec3::new(0.4, 0.95, 0.9), Vec3::new(1.0, 0.55, 0.6)];
+    let rims = [Vec3::new(0.15, 0.3, 1.0), Vec3::new(0.6, 0.15, 1.0), Vec3::new(0.1, 0.8, 0.7), Vec3::new(1.0, 0.2, 0.35)];
     for i in 0..14 {
         // Spread along an arc around the tree, leaving its own space clear.
         let a = i as f32 / 13.0 * std::f32::consts::PI * 1.3 - 0.45;

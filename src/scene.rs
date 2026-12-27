@@ -714,7 +714,7 @@ fn island(look: Res<Look>, mut land: Single<&mut Transform, With<Land>>) {
 }
 
 fn glow(look: Res<Look>, mut materials: ResMut<Assets<StandardMaterial>>, mut last: Local<f32>) {
-    let k = by_stage([1.0, 1.0, 1.0, 1.0, 1.0, 1.7, 2.4], look.shown);
+    let k = by_stage([1.0, 1.0, 1.0, 1.0, 1.0, 1.2, 1.35], look.shown);
     if (k - *last).abs() > 0.02
         && let Some(mut leaves) = materials.get_mut(&look.leaves)
     {

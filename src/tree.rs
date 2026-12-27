@@ -212,7 +212,7 @@ fn leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, l
 
 /// Two thin crossed blades: what a leaf becomes among the stars.
 fn star(mesh: &mut MeshData, centre: Vec3, along: Vec3, across: Vec3, size: f32, light: Vec3, color: [f32; 4]) {
-    let bright = [color[0] * 1.7, color[1] * 1.7, color[2] * 1.7, color[3]];
+    let bright = [color[0] * 1.3, color[1] * 1.3, color[2] * 1.3, color[3]];
     for (long, short) in [(along, across), (across, along)] {
         let (long, short) = (long * size * 0.65, short * size * 0.1);
         let n = mesh.positions.len() as u32;
