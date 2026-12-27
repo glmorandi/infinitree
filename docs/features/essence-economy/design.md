@@ -11,7 +11,8 @@ The player clicks to nurture the tree and buys upgrades until it mostly grows by
 4. **Essence** is spent on upgrades. **Lifetime Essence** only increases; it sets tree size and stage.
 5. A stage starts when lifetime Essence reaches its threshold. Reaching the last threshold starts the ending, once.
 6. Helpers are one-off purchases, offered one at a time in a fixed order once their stage is reached. Each multiplies income and appears in the world.
-7. Away time (page closed or tab hidden) is credited at the passive rate, up to the cap. Clicks are never simulated.
+7. An upgrade or helper appears in the shop once lifetime Essence nears its price (80% for the watering can, 30% for the rest).
+8. Away time (page closed or tab hidden) is credited at the passive rate, up to the cap. Clicks are never simulated.
 
 ## Numbers
 All [ASSUMPTION], fitted with a simulation of a player buying the best value, not yet playtested.

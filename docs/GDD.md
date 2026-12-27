@@ -1,6 +1,6 @@
 # Infinitree — Game Design Document
 
-**Version:** 0.3 · **Updated:** 2026-12-27 · [Features](#feature-index) · [Decisions](#decisions) · [Change log](#change-log) · [Architecture](ARCHITECTURE.md)
+**Version:** 0.7 · **Updated:** 2026-12-27 · [Features](#feature-index) · [Decisions](#decisions) · [Change log](#change-log) · [Architecture](ARCHITECTURE.md)
 
 ## Summary
 A relaxing 3D incremental game in which you nurture a sprout into a tree that reaches beyond the universe. You click, buy upgrades and let the tree grow on its own while the world changes around it. It has a definitive ending after 3–5 hours: no prestige, no reset, no endless grind.
@@ -33,14 +33,14 @@ click → Essence → buy an upgrade or invite a helper → the tree grows on it
 |---|---|---|---|---|
 | Essence economy | implemented | MVP | One resource; clicks and sources earn it, helpers multiply it, lifetime total drives growth and stages | [design](features/essence-economy/design.md) |
 | Procedural tree | implemented | MVP | Seeded trunk, branches, roots and leaves that grow with progress | [design](features/procedural-tree/design.md) |
-| Atmosphere and audio | in progress | MVP | Wind, particles, fog, day/night light, ambient sound and music | — |
+| Atmosphere and audio | implemented | MVP | Procedural textures, contact shade, particles, fog, day/night light; synthesised music, nature sounds and effects | — |
 | Camera | in progress | MVP | Starts close on the sprout, pulls back and tilts up as the tree grows | — |
 | HUD and upgrade menu | in progress | MVP | Essence, rate, upgrade list, progress to the next stage; touch friendly | — |
 | Web build and deploy | in progress | MVP | WASM build published to GitHub Pages | — |
 | Save and catch-up | in progress | later | Browser save of seed and progress | — |
 | Environment stages | in progress | later | Meadow → awakening → ancient forest → sky → cosmos → Infinitree | — |
 | Ending | in progress | later | Final transformation, cinematic view and completion screen | — |
-| Quality settings | idea | later | Quality levels and a fallback for weak devices | — |
+| Menus and settings | implemented | MVP | Title and pause menus, restart; graphics presets, four volumes, camera, key remapping, accessibility; all saved | — |
 
 ## Stages
 Stages are reached by growth, not by timers. Times are targets; thresholds are in the [economy note](features/essence-economy/design.md#numbers).
@@ -81,6 +81,10 @@ Stages are reached by growth, not by timers. Times are targets; thresholds are i
 - **Risk, beauty:** procedural trees can look mechanical. Judge the M1 sprout and a stage 3 test tree by eye early.
 
 ## Change log
+**0.7 (2026-12-27):** automatic graphics preset per device that steps down when frames are slow; resolution setting on the web; wind in grass and flowers; bluer, brighter daytime sky.
+**0.6 (2026-12-27):** polish: buttons answer hover and press, shop shows the wait for a price, title and pause stand beside the tree, pausing saves, sound fades in and softens while paused.
+**0.5 (2026-12-27):** title, pause and settings menus; restart with confirmation; separate music, nature and effect volumes; painterly ground, bark, rock and grass; nothing grows while a menu is open.
+**0.4 (2026-12-27):** minimal interface (six-part journey line, shop column or rows, fading messages), ten-minute day cycle before space, stage celebration, admire mode (button or H), calmer opening, rock keel and ringed planet.
 **0.3 (2026-12-27):** helpers, retuned pacing, sky, mountains, forest and completion card.
 **0.2 (2026-12-27):** first playable web build: economy, tree, sky stages, save, audio.
 **0.1 (2026-12-27):** first draft; economy and procedural tree designed.

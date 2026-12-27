@@ -14,4 +14,4 @@ cargo test
 python3 -m http.server 8765 --bind 127.0.0.1 --directory dist
 ```
 
-Tap (or press Space) to help the tree grow. Design docs: [docs/GDD.md](docs/GDD.md).
+Tap (or press Space) to help the tree grow. Esc pauses; settings and key bindings are in the menu. Design docs: [docs/GDD.md](docs/GDD.md).
