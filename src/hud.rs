@@ -7,6 +7,7 @@ use bevy::ui_widgets::{Activate, Button, observe};
 use crate::audio::Chime;
 use crate::economy::{self, Economy, HELPERS, STAGE_NAMES, UPGRADES};
 use crate::tree::by_stage;
+use crate::world::Bought;
 use crate::{Game, save};
 
 const PANEL: Color = Color::srgba(0.06, 0.10, 0.08, 0.62);
@@ -191,9 +192,10 @@ fn setup(mut commands: Commands, game: Res<Game>) {
             HelperButton,
             BackgroundColor(BUTTON_OFF),
             children![(Label::Helper, text(14.0, TEXT), Pickable::IGNORE)],
-            observe(|_: On<Activate>, mut game: ResMut<Game>, mut chime: MessageWriter<Chime>| {
+            observe(|_: On<Activate>, mut game: ResMut<Game>, mut chime: MessageWriter<Chime>, mut bought: MessageWriter<Bought>| {
                 if game.economy.invite_helper() {
                     chime.write(Chime);
+                    bought.write(Bought);
                     save::store(&game);
                 }
             }),
@@ -213,9 +215,10 @@ fn setup(mut commands: Commands, game: Res<Game>) {
                 UpgradeButton(i),
                 BackgroundColor(BUTTON_OFF),
                 children![(Label::Upgrade(i), text(14.0, TEXT), Pickable::IGNORE)],
-                observe(move |_: On<Activate>, mut game: ResMut<Game>, mut chime: MessageWriter<Chime>| {
+                observe(move |_: On<Activate>, mut game: ResMut<Game>, mut chime: MessageWriter<Chime>, mut bought: MessageWriter<Bought>| {
                     if game.economy.buy(i) {
                         chime.write(Chime);
+                        bought.write(Bought);
                         save::store(&game);
                     }
                 }),
