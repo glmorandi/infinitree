@@ -50,6 +50,12 @@ pub struct Cluster {
 pub struct Tree {
     pub wood: MeshData,
     pub clusters: Vec<Cluster>,
+    /// Stage 6: small planets hanging from the branches.
+    pub worlds: MeshData,
+    pub world_count: usize,
+    pub star_count: usize,
+    /// Branch ends, where the last blossoms open.
+    pub tips: Vec<Vec3>,
     pub branch_count: usize,
     pub leaf_count: usize,
 }
@@ -204,6 +210,58 @@ fn leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, l
     mesh.indices.extend([a, b, c, a, c, d]);
 }
 
+/// Two thin crossed blades: what a leaf becomes among the stars.
+fn star(mesh: &mut MeshData, centre: Vec3, along: Vec3, across: Vec3, size: f32, light: Vec3, color: [f32; 4]) {
+    let bright = [color[0] * 1.7, color[1] * 1.7, color[2] * 1.7, color[3]];
+    for (long, short) in [(along, across), (across, along)] {
+        let (long, short) = (long * size * 0.65, short * size * 0.1);
+        let n = mesh.positions.len() as u32;
+        for p in [centre - long, centre + short, centre + long, centre - short] {
+            mesh.vertex(p, light, bright);
+            mesh.uvs.push([0.5, 0.5]);
+        }
+        mesh.indices.extend([n, n + 1, n + 2, n, n + 2, n + 3]);
+    }
+}
+
+/// A small banded planet, ringed or not.
+fn world(mesh: &mut MeshData, centre: Vec3, radius: f32, base: Vec3, ringed: bool) {
+    const RINGS: u32 = 8;
+    const SIDES: u32 = 12;
+    let n = mesh.positions.len() as u32;
+    for ring in 0..=RINGS {
+        let up = ring as f32 / RINGS as f32 * std::f32::consts::PI;
+        let shade = 0.65 + 0.5 * (ring % 3) as f32 / 2.0;
+        let c = base * shade;
+        for s in 0..SIDES {
+            let a = s as f32 / SIDES as f32 * std::f32::consts::TAU;
+            let normal = Vec3::new(up.sin() * a.cos(), up.cos(), up.sin() * a.sin());
+            mesh.vertex(centre + normal * radius, normal, [c.x, c.y, c.z, 1.0]);
+        }
+    }
+    for ring in 0..RINGS {
+        for s in 0..SIDES {
+            let a = n + ring * SIDES + s;
+            let b = n + ring * SIDES + (s + 1) % SIDES;
+            mesh.indices.extend([a, b, a + SIDES, b, b + SIDES, a + SIDES]);
+        }
+    }
+    if ringed {
+        let n = mesh.positions.len() as u32;
+        for s in 0..SIDES * 2 {
+            let a = s as f32 / (SIDES * 2) as f32 * std::f32::consts::TAU;
+            let out = Vec3::new(a.cos(), a.cos() * 0.35, a.sin());
+            for reach in [1.45, 2.0] {
+                mesh.vertex(centre + out * radius * reach, Vec3::Y, [base.x, base.y, base.z, 1.0]);
+            }
+        }
+        for s in 0..SIDES * 2 {
+            let (a, b) = (n + s * 2, n + (s + 1) % (SIDES * 2) * 2);
+            mesh.indices.extend([a, a + 1, b, b, a + 1, b + 1]);
+        }
+    }
+}
+
 /// A sprout's first leaf: broad, rounded and creased down the middle.
 fn seed_leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, color: [f32; 4]) {
     let up = across.cross(along).normalize_or(Vec3::Y);
@@ -256,7 +314,14 @@ impl Builder {
             let ao = 0.55 + 0.45 * smooth((base.distance(center) - 0.08) / 0.3);
             let glint = rng.range(0.9, 1.12);
             let color = [color[0] * ao * glint, color[1] * ao * glint, color[2] * ao, 1.0];
-            leaf(&mut self.tree.clusters[cluster].mesh, base, along, across, size, light, color);
+            let mesh = &mut self.tree.clusters[cluster].mesh;
+            // Chosen by count, not chance, so no other leaf shifts as stars appear.
+            if (self.tree.leaf_count % 10) as f32 + 0.5 < smooth((self.g - 4.0) / 0.8) * 10.0 {
+                star(mesh, base, along, across, size, light, color);
+                self.tree.star_count += 1;
+            } else {
+                leaf(mesh, base, along, across, size, light, color);
+            }
             self.tree.leaf_count += 1;
             }
         }
@@ -282,6 +347,20 @@ impl Builder {
         let sides = self.quality.sides.saturating_sub(level - 1).max(3);
         path.tube(&mut self.tree.wood, sides, bark_color(self.g), 0.0);
         self.tree.branch_count += 1;
+        if level < 3 {
+            self.tree.tips.push(path.at(1.0).0);
+        }
+        // Every bough and one twig in three carries a world.
+        if level == 1 || (level == 2 && seed.is_multiple_of(3)) {
+            let ripe = smooth((self.g - 5.0 - (seed % 7) as f32 * 0.06) / 0.5);
+            if ripe > 0.0 {
+                let colours = [hex(90, 160, 235), hex(225, 140, 100), hex(120, 220, 170), hex(215, 160, 240), hex(245, 215, 140)];
+                let size = if level == 1 { 0.042 } else { 0.022 };
+                let at = path.at(1.0).0 - Vec3::Y * size * 0.6;
+                world(&mut self.tree.worlds, at, size * ripe, colours[(seed % 5) as usize], seed.is_multiple_of(4));
+                self.tree.world_count += 1;
+            }
+        }
 
         let (children, delay, gap) = match level {
             1 => (5, 0.35, 0.13),
@@ -410,9 +489,19 @@ mod tests {
     }
 
     #[test]
+    fn stars_and_worlds_belong_to_the_last_stages() {
+        let early = generate(SEED, 4.0, Quality::MOBILE);
+        assert_eq!((early.star_count, early.world_count), (0, 0));
+        let cosmic = generate(SEED, 5.0, Quality::MOBILE);
+        assert!(cosmic.star_count > cosmic.leaf_count / 2);
+        assert_eq!(cosmic.world_count, 0);
+        assert!(generate(SEED, 6.0, Quality::MOBILE).world_count >= 14);
+    }
+
+    #[test]
     fn indices_stay_inside_their_meshes() {
         let t = generate(SEED, 6.0, Quality::MOBILE);
-        for m in t.clusters.iter().map(|c| &c.mesh).chain([&t.wood]) {
+        for m in t.clusters.iter().map(|c| &c.mesh).chain([&t.wood, &t.worlds]) {
             assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
             assert!(m.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
         }

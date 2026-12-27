@@ -71,6 +71,7 @@ struct FromGrowth {
 pub struct Look {
     wood: Handle<StandardMaterial>,
     leaves: Handle<StandardMaterial>,
+    worlds: Handle<StandardMaterial>,
     built: Option<u32>,
     /// Smoothed growth, so scale, sky and camera glide between steps.
     pub shown: f32,
@@ -288,9 +289,11 @@ fn setup(
         base_color_texture: Some(textures.leaf.clone()),
         ..matte.clone()
     });
+    // White emission lit by vertex colour would wash out, so the worlds are simply unlit.
+    let worlds = materials.add(StandardMaterial { base_color: Color::linear_rgb(1.5, 1.5, 1.5), unlit: true, cull_mode: None, ..default() });
     let start = game.economy.growth() as f32;
     let look_wood = wood.clone();
-    commands.insert_resource(Look { wood, leaves, built: None, shown: start, cheer: 0.0 });
+    commands.insert_resource(Look { wood, leaves, worlds, built: None, shown: start, cheer: 0.0 });
 
     commands.spawn((
         Camera3d::default(),
@@ -580,6 +583,9 @@ fn rebuild_tree(
     let t = tree::generate(game.seed, step as f64 / tree::REBUILD_STEPS_PER_STAGE, quality);
     commands.entity(*root).despawn_children().with_children(|root| {
         root.spawn((Mesh3d(meshes.add(to_mesh(t.wood))), MeshMaterial3d(look.wood.clone())));
+        if !t.worlds.positions.is_empty() {
+            root.spawn((Mesh3d(meshes.add(to_mesh(t.worlds))), MeshMaterial3d(look.worlds.clone()), NotShadowCaster));
+        }
         for (i, mut cluster) in t.clusters.into_iter().enumerate() {
             if cluster.mesh.positions.is_empty() {
                 continue;
