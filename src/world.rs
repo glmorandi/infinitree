@@ -397,26 +397,8 @@ fn helpers(
 
     // 6: rainbow
     let glow = materials.add(StandardMaterial { alpha_mode: AlphaMode::Add, ..unlit(Color::WHITE) });
-    let mut bands = MeshData::default();
-    let hues = [[255, 70, 70], [255, 160, 60], [255, 230, 80], [90, 220, 110], [80, 160, 255], [160, 110, 240]];
-    for (i, [r, g, b]) in hues.into_iter().enumerate() {
-        let outer = 62.0 - i as f32 * 1.3;
-        let c = Color::srgb_u8(r, g, b).to_linear() * 0.16;
-        let band = ribbon(64, |t| {
-            let a = t * PI;
-            let dir = Vec3::new(-a.cos(), a.sin(), 0.0);
-            let fade = a.sin().powf(0.6);
-            let colour = [c.red * fade, c.green * fade, c.blue * fade, 1.0];
-            (dir * (outer - 1.3), dir * outer, colour, colour)
-        });
-        let base = bands.positions.len() as u32;
-        bands.positions.extend(band.positions);
-        bands.normals.extend(band.normals);
-        bands.colors.extend(band.colors);
-        bands.indices.extend(band.indices.iter().map(|i| i + base));
-    }
     let rainbow = joins(&mut commands, 6, Motion::Still);
-    commands.spawn((Mesh3d(meshes.add(to_mesh(bands))), MeshMaterial3d(glow.clone()), Transform::from_xyz(6.0, -8.0, -85.0), NotShadowCaster, ChildOf(rainbow)));
+    commands.spawn((Mesh3d(meshes.add(to_mesh(rainbow_bands()))), MeshMaterial3d(glow.clone()), Transform::from_xyz(6.0, -8.0, -85.0), NotShadowCaster, ChildOf(rainbow)));
 
     // 7: aurora curtains
     for (i, [r, g, b]) in [[60, 255, 170], [90, 170, 255], [200, 110, 255]].into_iter().enumerate() {
@@ -454,6 +436,30 @@ fn helpers(
         // The spin turns the parent; its place lives on the child chain.
         commands.entity(galaxy).insert(Transform::from_translation(at));
     }
+}
+
+/// Six concentric arcs that fade out toward both feet.
+fn rainbow_bands() -> MeshData {
+    let mut bands = MeshData::default();
+    let hues = [[255, 70, 70], [255, 160, 60], [255, 230, 80], [90, 220, 110], [80, 160, 255], [160, 110, 240]];
+    for (i, [r, g, b]) in hues.into_iter().enumerate() {
+        let outer = 62.0 - i as f32 * 1.3;
+        let c = Color::srgb_u8(r, g, b).to_linear() * 0.16;
+        let band = ribbon(64, |t| {
+            let a = t * PI;
+            let dir = Vec3::new(-a.cos(), a.sin(), 0.0);
+            // sin(PI) is slightly negative in f32, and its power would be NaN: a black square.
+            let fade = a.sin().max(0.0).powf(0.6);
+            let colour = [c.red * fade, c.green * fade, c.blue * fade, 1.0];
+            (dir * (outer - 1.3), dir * outer, colour, colour)
+        });
+        let base = bands.positions.len() as u32;
+        bands.positions.extend(band.positions);
+        bands.normals.extend(band.normals);
+        bands.colors.extend(band.colors);
+        bands.indices.extend(band.indices.iter().map(|i| i + base));
+    }
+    bands
 }
 
 /// A flat spiral of dust, warm at the core and `rim`-coloured at its edge.
@@ -622,5 +628,15 @@ fn sparks(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Sp
         if spark.life <= 0.0 {
             commands.entity(entity).despawn();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_rainbow_colour_is_a_number() {
+        assert!(rainbow_bands().colors.iter().flatten().all(|v| v.is_finite()));
     }
 }
