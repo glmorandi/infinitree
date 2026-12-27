@@ -11,6 +11,9 @@ pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub colors: Vec<[f32; 4]>,
+    /// Empty for untextured meshes; `tangents` only where there is a normal map.
+    pub uvs: Vec<[f32; 2]>,
+    pub tangents: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
 }
 
@@ -100,7 +103,7 @@ fn hex(r: u8, g: u8, b: u8) -> Vec3 {
 }
 
 fn leaf_color(g: f32, rng: &mut Rng) -> [f32; 4] {
-    let greens = [hex(92, 150, 52), hex(128, 176, 60), hex(70, 128, 58), hex(160, 188, 72)];
+    let greens = [hex(108, 148, 46), hex(148, 176, 52), hex(82, 124, 48), hex(186, 186, 62)];
     let cosmic = [hex(90, 220, 200), hex(150, 130, 255), hex(255, 150, 215), hex(255, 214, 120)];
     let i = (rng.next() * 4.0) as usize % 4;
     let c = greens[i].lerp(cosmic[i], smooth((g - 3.6) / 1.8));
@@ -149,32 +152,42 @@ impl Path {
         let n = self.points.len() - 1;
         let base = mesh.positions.len() as u32;
         let mut side = self.at(0.0).1.any_orthonormal_vector();
+        // Whole repeats round the girth, so the bark never shows a seam.
+        let around = (self.radius[0] * std::f32::consts::TAU / 0.16).round().max(1.0);
+        let mut along = 0.0;
         for i in 0..=n {
             let t = i as f32 / n as f32;
             let (_, dir, radius) = self.at(t);
+            if i > 0 {
+                along += self.points[i].distance(self.points[i - 1]);
+            }
             side = (side - dir * side.dot(dir)).normalize_or(dir.any_orthonormal_vector());
             let other = dir.cross(side);
             let radius = radius * (1.0 + flare * (1.0 - t * 4.0).max(0.0).powi(2));
-            for s in 0..sides {
-                let a = s as f32 / sides as f32 * std::f32::consts::TAU;
+            for s in 0..=sides {
+                let a = (s % sides) as f32 / sides as f32 * std::f32::consts::TAU;
                 let normal = side * a.cos() + other * a.sin();
-                // Alternating shade reads as bark ridges without a texture.
-                let shade = if s % 2 == 0 { 1.0 } else { 0.78 };
-                let c = [color[0] * shade, color[1] * shade, color[2] * shade, 1.0];
-                mesh.vertex(self.points[i] + normal * radius, normal, c);
+                let p = self.points[i] + normal * radius;
+                let ao = 0.6 + 0.4 * smooth(p.y / 0.14);
+                mesh.vertex(p, normal, [color[0] * ao, color[1] * ao, color[2] * ao, 1.0]);
+                mesh.uvs.push([s as f32 / sides as f32 * around, along / 0.3]);
+                let tangent = other * a.cos() - side * a.sin();
+                mesh.tangents.push([tangent.x, tangent.y, tangent.z, 1.0]);
             }
         }
+        let ring = sides + 1;
         for i in 0..n as u32 {
             for s in 0..sides {
-                let a = base + i * sides + s;
-                let b = base + i * sides + (s + 1) % sides;
-                mesh.indices.extend([a, b, a + sides, b, b + sides, a + sides]);
+                let a = base + i * ring + s;
+                mesh.indices.extend([a, a + 1, a + ring, a + 1, a + ring + 1, a + ring]);
             }
         }
         let tip = mesh.vertex(self.points[n], self.at(1.0).1, color);
+        mesh.uvs.push([0.0, along / 0.3]);
+        mesh.tangents.push([1.0, 0.0, 0.0, 1.0]);
         for s in 0..sides {
-            let a = base + n as u32 * sides;
-            mesh.indices.extend([a + s, a + (s + 1) % sides, tip]);
+            let a = base + n as u32 * ring;
+            mesh.indices.extend([a + s, a + s + 1, tip]);
         }
     }
 }
@@ -187,7 +200,27 @@ fn leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, l
     let b = mesh.vertex(mid + across * size * 0.3 + fold, light, color);
     let c = mesh.vertex(base + along * size, light, color);
     let d = mesh.vertex(mid - across * size * 0.3 + fold, light, color);
+    mesh.uvs.extend([[0.5, 0.0], [1.0, 0.5], [0.5, 1.0], [0.0, 0.5]]);
     mesh.indices.extend([a, b, c, a, c, d]);
+}
+
+/// A sprout's first leaf: broad, rounded and creased down the middle.
+fn seed_leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, color: [f32; 4]) {
+    let up = across.cross(along).normalize_or(Vec3::Y);
+    let at = |t: f32, side: f32| base + along * size * t + across * size * side + up * size * (side.abs() * 0.35 - t * t * 0.12);
+    let shade = [color[0] * 1.18, color[1] * 1.18, color[2] * 1.18, 1.0];
+    let spine = [0.0, 0.3, 0.65, 1.0].map(|t| {
+        mesh.uvs.push([0.5, t]);
+        mesh.vertex(at(t, 0.0), Vec3::Y, shade)
+    });
+    for side in [1.0, -1.0] {
+        let edge = [(0.22, 0.26), (0.6, 0.3), (0.88, 0.16)].map(|(t, w)| {
+            mesh.uvs.push([0.5 + w * side / 0.6, t]);
+            mesh.vertex(at(t, w * side), Vec3::Y, color)
+        });
+        mesh.indices.extend([spine[0], edge[0], spine[1], spine[1], edge[0], edge[1], spine[1], edge[1], spine[2]]);
+        mesh.indices.extend([spine[2], edge[1], edge[2], spine[2], edge[2], spine[3]]);
+    }
 }
 
 struct Builder {
@@ -220,6 +253,9 @@ impl Builder {
             let base = p + spread;
             // Normals point away from the crown, so the canopy shades as one soft mass.
             let light = ((base - center).normalize_or(Vec3::Y) + Vec3::Y * 0.7).normalize();
+            let ao = 0.55 + 0.45 * smooth((base.distance(center) - 0.08) / 0.3);
+            let glint = rng.range(0.9, 1.12);
+            let color = [color[0] * ao * glint, color[1] * ao * glint, color[2] * ao, 1.0];
             leaf(&mut self.tree.clusters[cluster].mesh, base, along, across, size, light, color);
             self.tree.leaf_count += 1;
             }
@@ -293,11 +329,16 @@ pub fn generate(seed: u64, growth: f64, quality: Quality) -> Tree {
 
     // The sprout's two first leaves ride the tip and become ordinary foliage later.
     let tip = trunk.at(1.0).0;
-    let seed_leaf = by_stage([0.34, 0.14, 0.08, 0.05, 0.03, 0.03, 0.03], g);
+    let seed_size = by_stage([0.34, 0.14, 0.08, 0.05, 0.03, 0.03, 0.03], g);
     for side in [Vec3::X, Vec3::NEG_X] {
         let along = (side + Vec3::Y * 0.55).normalize();
         let color = leaf_color(g, &mut rng);
-        leaf(&mut b.tree.clusters[PRIMARIES].mesh, tip, along, Vec3::Z, seed_leaf, Vec3::Y, color);
+        let mesh = &mut b.tree.clusters[PRIMARIES].mesh;
+        if g < 1.0 {
+            seed_leaf(mesh, tip, along, Vec3::Z, seed_size, color);
+        } else {
+            leaf(mesh, tip, along, Vec3::Z, seed_size, Vec3::Y, color);
+        }
         b.tree.leaf_count += 1;
     }
     let crown = (g * 70.0) as usize;
@@ -330,6 +371,15 @@ mod tests {
     use super::*;
 
     const SEED: u64 = 7;
+
+    #[test]
+    fn textured_meshes_carry_a_uv_for_every_vertex() {
+        let t = generate(SEED, 2.5, Quality::MOBILE);
+        let n = t.wood.positions.len();
+        assert_eq!((t.wood.uvs.len(), t.wood.tangents.len()), (n, n));
+        assert!(t.clusters.iter().all(|c| c.mesh.uvs.len() == c.mesh.positions.len()));
+        assert!(t.wood.indices.iter().all(|&i| (i as usize) < n));
+    }
 
     #[test]
     fn same_seed_and_growth_give_the_same_tree() {
