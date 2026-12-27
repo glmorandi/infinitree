@@ -1,0 +1,44 @@
+[package]
+name = "infinitree"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+    "default_app",
+    "default_platform",
+    "3d_api",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_post_process",
+    "bevy_anti_alias",
+    "picking",
+    "ui_api",
+    "ui_picking",
+    "bevy_ui_render",
+    "bevy_ui_widgets",
+    "bevy_audio",
+    "wav",
+    "web",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Location", "Navigator", "Storage", "Window"] }
+
+# Fast enough to play in development without recompiling Bevy slowly.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "debuginfo"
+panic = "abort"
+
+[profile.dev]
+opt-level = 1
+debug = false
+strip = "debuginfo"
