@@ -1,0 +1,370 @@
+//! Seeded tree geometry, independent of the engine's ECS.
+//! Built in "tree units": the trunk tip sits near y = 1; the scene scales it.
+//! Every branch draws from its own seed, so growing only lengthens and adds.
+
+use bevy::math::{Quat, Vec3};
+
+pub const REBUILD_STEPS_PER_STAGE: f64 = 20.0;
+
+#[derive(Default)]
+pub struct MeshData {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub colors: Vec<[f32; 4]>,
+    pub indices: Vec<u32>,
+}
+
+impl MeshData {
+    fn vertex(&mut self, p: Vec3, n: Vec3, c: [f32; 4]) -> u32 {
+        self.positions.push(p.to_array());
+        self.normals.push(n.to_array());
+        self.colors.push(c);
+        self.positions.len() as u32 - 1
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Quality {
+    pub max_leaves: usize,
+    pub tertiary: usize,
+    pub sides: u32,
+    /// Fewer but larger leaves keep the same silhouette.
+    pub density: f32,
+}
+
+impl Quality {
+    pub const DESKTOP: Self = Self { max_leaves: 30_000, tertiary: 4, sides: 7, density: 1.0 };
+    pub const MOBILE: Self = Self { max_leaves: 8_000, tertiary: 2, sides: 5, density: 0.7 };
+}
+
+/// Leaves grouped so each group can sway on its own around `pivot`.
+pub struct Cluster {
+    pub pivot: Vec3,
+    pub mesh: MeshData,
+}
+
+#[derive(Default)]
+pub struct Tree {
+    pub wood: MeshData,
+    pub clusters: Vec<Cluster>,
+    pub branch_count: usize,
+    pub leaf_count: usize,
+}
+
+/// SplitMix64: small, seedable and identical on every platform.
+#[derive(Clone)]
+pub struct Rng(pub u64);
+
+impl Rng {
+    pub fn next(&mut self) -> f32 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    pub fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.next()
+    }
+}
+
+fn child_seed(seed: u64, index: usize) -> u64 {
+    Rng(seed ^ (index as u64 + 1).wrapping_mul(0xD6E8_FEB8_6659_FD93)).0
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Piecewise linear over growth 0..=6.
+pub fn by_stage<const N: usize>(table: [f32; N], g: f32) -> f32 {
+    let g = g.clamp(0.0, (N - 1) as f32);
+    let i = (g as usize).min(N - 2);
+    lerp(table[i], table[i + 1], g - i as f32)
+}
+
+/// Rebuild key: meshes are only rebuilt when this changes.
+pub fn step_of(growth: f64) -> u32 {
+    (growth * REBUILD_STEPS_PER_STAGE) as u32
+}
+
+fn hex(r: u8, g: u8, b: u8) -> Vec3 {
+    let lin = |c: u8| (c as f32 / 255.0).powf(2.2);
+    Vec3::new(lin(r), lin(g), lin(b))
+}
+
+fn leaf_color(g: f32, rng: &mut Rng) -> [f32; 4] {
+    let greens = [hex(92, 150, 52), hex(128, 176, 60), hex(70, 128, 58), hex(160, 188, 72)];
+    let cosmic = [hex(90, 220, 200), hex(150, 130, 255), hex(255, 150, 215), hex(255, 214, 120)];
+    let i = (rng.next() * 4.0) as usize % 4;
+    let c = greens[i].lerp(cosmic[i], smooth((g - 3.6) / 1.8));
+    [c.x, c.y, c.z, 1.0]
+}
+
+fn bark_color(g: f32) -> [f32; 4] {
+    // A sprout's stem is green and turns to bark as it grows.
+    let c = hex(96, 140, 60)
+        .lerp(hex(120, 82, 56), smooth(g / 0.9))
+        .lerp(hex(92, 74, 120), smooth((g - 4.0) / 1.5));
+    [c.x, c.y, c.z, 1.0]
+}
+
+struct Path {
+    points: Vec<Vec3>,
+    radius: [f32; 2],
+}
+
+impl Path {
+    /// A curve from `start` along `dir`, bending toward `pull` as it goes.
+    fn new(start: Vec3, dir: Vec3, pull: Vec3, length: f32, radius: [f32; 2], rng: &mut Rng) -> Self {
+        const SEGMENTS: usize = 6;
+        let mut points = vec![start];
+        let mut d = dir.normalize_or(Vec3::Y);
+        let mut p = start;
+        for _ in 0..SEGMENTS {
+            let jitter = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.5, 0.5), rng.range(-1.0, 1.0));
+            d = (d + pull * 0.16 + jitter * 0.12).normalize_or(Vec3::Y);
+            p += d * (length / SEGMENTS as f32);
+            points.push(p);
+        }
+        Self { points, radius }
+    }
+
+    fn at(&self, t: f32) -> (Vec3, Vec3, f32) {
+        let n = self.points.len() - 1;
+        let x = t.clamp(0.0, 1.0) * n as f32;
+        let i = (x as usize).min(n - 1);
+        let (a, b) = (self.points[i], self.points[i + 1]);
+        (a.lerp(b, x - i as f32), (b - a).normalize_or(Vec3::Y), lerp(self.radius[0], self.radius[1], t))
+    }
+
+    /// Appends a closed tube.
+    fn tube(&self, mesh: &mut MeshData, sides: u32, color: [f32; 4], flare: f32) {
+        let n = self.points.len() - 1;
+        let base = mesh.positions.len() as u32;
+        let mut side = self.at(0.0).1.any_orthonormal_vector();
+        for i in 0..=n {
+            let t = i as f32 / n as f32;
+            let (_, dir, radius) = self.at(t);
+            side = (side - dir * side.dot(dir)).normalize_or(dir.any_orthonormal_vector());
+            let other = dir.cross(side);
+            let radius = radius * (1.0 + flare * (1.0 - t * 4.0).max(0.0).powi(2));
+            for s in 0..sides {
+                let a = s as f32 / sides as f32 * std::f32::consts::TAU;
+                let normal = side * a.cos() + other * a.sin();
+                // Alternating shade reads as bark ridges without a texture.
+                let shade = if s % 2 == 0 { 1.0 } else { 0.78 };
+                let c = [color[0] * shade, color[1] * shade, color[2] * shade, 1.0];
+                mesh.vertex(self.points[i] + normal * radius, normal, c);
+            }
+        }
+        for i in 0..n as u32 {
+            for s in 0..sides {
+                let a = base + i * sides + s;
+                let b = base + i * sides + (s + 1) % sides;
+                mesh.indices.extend([a, b, a + sides, b, b + sides, a + sides]);
+            }
+        }
+        let tip = mesh.vertex(self.points[n], self.at(1.0).1, color);
+        for s in 0..sides {
+            let a = base + n as u32 * sides;
+            mesh.indices.extend([a + s, a + (s + 1) % sides, tip]);
+        }
+    }
+}
+
+/// A pointed, slightly folded leaf from `base` along `along`.
+fn leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, light: Vec3, color: [f32; 4]) {
+    let mid = base + along * size * 0.5;
+    let fold = along.cross(across).normalize_or(Vec3::Y) * size * 0.08;
+    let a = mesh.vertex(base, light, color);
+    let b = mesh.vertex(mid + across * size * 0.3 + fold, light, color);
+    let c = mesh.vertex(base + along * size, light, color);
+    let d = mesh.vertex(mid - across * size * 0.3 + fold, light, color);
+    mesh.indices.extend([a, b, c, a, c, d]);
+}
+
+struct Builder {
+    g: f32,
+    quality: Quality,
+    tree: Tree,
+    leaf_size: f32,
+}
+
+impl Builder {
+    fn foliage(&mut self, path: &Path, count: usize, cluster: usize, center: Vec3, seed: u64) {
+        let mut rng = Rng(seed ^ 0x1EAF);
+        for _ in 0..count {
+            if self.tree.leaf_count + 2 >= self.quality.max_leaves {
+                return;
+            }
+            let (p, dir, _) = path.at(rng.range(0.25, 1.0));
+            // A tuft of three reads as foliage where a single blade reads as confetti.
+            let tuft = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.7, 1.0), rng.range(-1.0, 1.0)) * self.leaf_size * 1.7;
+            let color = leaf_color(self.g, &mut rng);
+            for _ in 0..3 {
+            if self.tree.leaf_count + 2 >= self.quality.max_leaves {
+                return;
+            }
+            let out = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.6, 0.9), rng.range(-1.0, 1.0)).normalize_or(Vec3::Y);
+            let along = (out + dir * 0.6).normalize_or(Vec3::Y);
+            let across = along.cross(Vec3::Y).normalize_or(Vec3::X);
+            let spread = tuft + out * rng.range(0.0, self.leaf_size * 0.7);
+            let size = self.leaf_size * rng.range(0.7, 1.3);
+            let base = p + spread;
+            // Normals point away from the crown, so the canopy shades as one soft mass.
+            let light = ((base - center).normalize_or(Vec3::Y) + Vec3::Y * 0.7).normalize();
+            leaf(&mut self.tree.clusters[cluster].mesh, base, along, across, size, light, color);
+            self.tree.leaf_count += 1;
+            }
+        }
+    }
+
+    /// `level` 1 is a primary branch. `age` 0..1 is how grown it is.
+    fn branch(&mut self, parent: &Path, t: f32, seed: u64, level: u32, born: f32, cluster: usize) {
+        let age = smooth((self.g - born) / 1.1);
+        if age <= 0.0 {
+            return;
+        }
+        let mut rng = Rng(seed);
+        let (start, along, parent_radius) = parent.at(t);
+        let turn = Quat::from_axis_angle(along, rng.range(0.0, std::f32::consts::TAU));
+        let out = turn * along.any_orthonormal_vector();
+        let dir = (along * 0.45 + out + Vec3::Y * rng.range(0.1, 0.5)).normalize();
+        let base_len = [0.62, 0.34, 0.18][level as usize - 1];
+        // Lower primaries reach further, which rounds the crown.
+        let reach = if level == 1 { 1.25 - t * 0.6 } else { 1.0 };
+        let length = base_len * reach * rng.range(0.75, 1.15) * age;
+        let radius = parent_radius * [0.62, 0.55, 0.5][level as usize - 1] * age.sqrt();
+        let path = Path::new(start, dir, Vec3::Y * 0.7 + out * 0.15, length, [radius, radius * 0.2], &mut rng);
+        let sides = self.quality.sides.saturating_sub(level - 1).max(3);
+        path.tube(&mut self.tree.wood, sides, bark_color(self.g), 0.0);
+        self.tree.branch_count += 1;
+
+        let (children, delay, gap) = match level {
+            1 => (5, 0.35, 0.13),
+            2 => (self.quality.tertiary, 0.4, 0.12),
+            _ => (0, 0.0, 0.0),
+        };
+        for i in 0..children {
+            let t = 0.25 + 0.7 * (i as f32 + 0.5) / children as f32;
+            let born = born + delay + i as f32 * gap;
+            self.branch(&path, t, child_seed(seed, i), level + 1, born, cluster);
+        }
+        let leaves = [10, 14, 12][level as usize - 1];
+        let center = Vec3::new(0.0, 0.75, 0.0);
+        self.foliage(&path, (leaves as f32 * age * self.quality.density) as usize, cluster, center, seed);
+    }
+}
+
+pub fn generate(seed: u64, growth: f64, quality: Quality) -> Tree {
+    let g = growth as f32;
+    let mut b = Builder {
+        g,
+        quality,
+        tree: Tree::default(),
+        leaf_size: by_stage([0.085, 0.062, 0.04, 0.03, 0.027, 0.027, 0.027], g) / quality.density.sqrt(),
+    };
+    let mut rng = Rng(seed);
+
+    // Trunk
+    let height = by_stage([0.55, 0.8, 0.95, 1.0, 1.05, 1.08, 1.1], g);
+    let radius = by_stage([0.012, 0.026, 0.048, 0.072, 0.085, 0.092, 0.1], g);
+    let trunk = Path::new(Vec3::ZERO, Vec3::Y, Vec3::Y, height, [radius, radius * 0.22], &mut rng);
+    trunk.tube(&mut b.tree.wood, quality.sides + 4, bark_color(g), by_stage([0.2, 0.5, 0.9, 1.2, 1.2, 1.2, 1.2], g));
+
+    const PRIMARIES: usize = 14;
+    for i in 0..=PRIMARIES {
+        b.tree.clusters.push(Cluster { pivot: Vec3::Y * height, mesh: MeshData::default() });
+        if i == PRIMARIES {
+            break;
+        }
+        // Golden-ratio spacing keeps branches spread out whatever their birth order.
+        let t = 0.3 + 0.68 * ((i as f32 + 1.0) * 0.618_034).fract();
+        b.tree.clusters[i].pivot = trunk.at(t).0;
+        b.branch(&trunk, t, child_seed(seed, i), 1, 0.25 + i as f32 * 0.12, i);
+    }
+
+    // The sprout's two first leaves ride the tip and become ordinary foliage later.
+    let tip = trunk.at(1.0).0;
+    let seed_leaf = by_stage([0.34, 0.14, 0.08, 0.05, 0.03, 0.03, 0.03], g);
+    for side in [Vec3::X, Vec3::NEG_X] {
+        let along = (side + Vec3::Y * 0.55).normalize();
+        let color = leaf_color(g, &mut rng);
+        leaf(&mut b.tree.clusters[PRIMARIES].mesh, tip, along, Vec3::Z, seed_leaf, Vec3::Y, color);
+        b.tree.leaf_count += 1;
+    }
+    let crown = (g * 70.0) as usize;
+    b.foliage(&trunk_top(&trunk), crown.min(220), PRIMARIES, Vec3::Y * 0.75, child_seed(seed, 99));
+
+    // Roots
+    for i in 0..7 {
+        let age = smooth((g - 0.25 - i as f32 * 0.14) / 1.5);
+        if age <= 0.0 {
+            continue;
+        }
+        let mut rng = Rng(child_seed(seed, 200 + i));
+        let angle = i as f32 * 0.898 + rng.range(-0.25, 0.25);
+        let dir = Vec3::new(angle.cos(), -0.1, angle.sin());
+        let start = dir * radius * 0.5 + Vec3::Y * radius * 1.3;
+        let length = rng.range(0.2, 0.42) * age;
+        let root = Path::new(start, dir, Vec3::NEG_Y * 0.6, length, [radius * 0.6 * age, radius * 0.08], &mut rng);
+        root.tube(&mut b.tree.wood, quality.sides, bark_color(g), 0.0);
+    }
+    b.tree
+}
+
+/// The upper quarter of the trunk, for the leaves at the very top.
+fn trunk_top(trunk: &Path) -> Path {
+    Path { points: vec![trunk.at(0.8).0, trunk.at(0.9).0, trunk.at(1.0).0], radius: [0.0, 0.0] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEED: u64 = 7;
+
+    #[test]
+    fn same_seed_and_growth_give_the_same_tree() {
+        let (a, b) = (generate(SEED, 2.5, Quality::DESKTOP), generate(SEED, 2.5, Quality::DESKTOP));
+        assert_eq!(a.wood.positions, b.wood.positions);
+        assert_eq!(a.leaf_count, b.leaf_count);
+        assert_ne!(a.wood.positions, generate(SEED + 1, 2.5, Quality::DESKTOP).wood.positions);
+    }
+
+    #[test]
+    fn a_sprout_has_two_leaves_and_no_branches() {
+        let t = generate(SEED, 0.0, Quality::DESKTOP);
+        assert_eq!((t.branch_count, t.leaf_count), (0, 2));
+    }
+
+    #[test]
+    fn growing_only_adds_branches_and_stays_in_budget() {
+        for quality in [Quality::DESKTOP, Quality::MOBILE] {
+            let mut previous = 0;
+            for step in 0..=120 {
+                let t = generate(SEED, step as f64 / REBUILD_STEPS_PER_STAGE, quality);
+                assert!(t.branch_count >= previous);
+                assert!(t.leaf_count <= quality.max_leaves);
+                previous = t.branch_count;
+            }
+            assert!(previous > 200);
+        }
+    }
+
+    #[test]
+    fn indices_stay_inside_their_meshes() {
+        let t = generate(SEED, 6.0, Quality::MOBILE);
+        for m in t.clusters.iter().map(|c| &c.mesh).chain([&t.wood]) {
+            assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
+            assert!(m.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
+        }
+    }
+}
