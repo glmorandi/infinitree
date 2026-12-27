@@ -6,6 +6,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use crate::Game;
+use crate::economy::HELPERS;
 use crate::settings::{self, Settings};
 use crate::scene::{DISPLAY_HEIGHT, Look, daylight, to_mesh};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
@@ -396,26 +397,8 @@ fn helpers(
 
     // 6: rainbow
     let glow = materials.add(StandardMaterial { alpha_mode: AlphaMode::Add, ..unlit(Color::WHITE) });
-    let mut bands = MeshData::default();
-    let hues = [[255, 70, 70], [255, 160, 60], [255, 230, 80], [90, 220, 110], [80, 160, 255], [160, 110, 240]];
-    for (i, [r, g, b]) in hues.into_iter().enumerate() {
-        let outer = 62.0 - i as f32 * 1.3;
-        let c = Color::srgb_u8(r, g, b).to_linear() * 0.16;
-        let band = ribbon(64, |t| {
-            let a = t * PI;
-            let dir = Vec3::new(-a.cos(), a.sin(), 0.0);
-            let fade = a.sin().powf(0.6);
-            let colour = [c.red * fade, c.green * fade, c.blue * fade, 1.0];
-            (dir * (outer - 1.3), dir * outer, colour, colour)
-        });
-        let base = bands.positions.len() as u32;
-        bands.positions.extend(band.positions);
-        bands.normals.extend(band.normals);
-        bands.colors.extend(band.colors);
-        bands.indices.extend(band.indices.iter().map(|i| i + base));
-    }
     let rainbow = joins(&mut commands, 6, Motion::Still);
-    commands.spawn((Mesh3d(meshes.add(to_mesh(bands))), MeshMaterial3d(glow.clone()), Transform::from_xyz(6.0, -8.0, -85.0), NotShadowCaster, ChildOf(rainbow)));
+    commands.spawn((Mesh3d(meshes.add(to_mesh(rainbow_bands()))), MeshMaterial3d(glow.clone()), Transform::from_xyz(6.0, -8.0, -85.0), NotShadowCaster, ChildOf(rainbow)));
 
     // 7: aurora curtains
     for (i, [r, g, b]) in [[60, 255, 170], [90, 170, 255], [200, 110, 255]].into_iter().enumerate() {
@@ -444,25 +427,54 @@ fn helpers(
     }
 
     // 9: spiral galaxies
-    let dust = materials.add(unlit(Color::linear_rgb(2.6, 2.6, 2.6)));
+    let dust = materials.add(unlit(Color::linear_rgb(1.2, 1.2, 1.2)));
     for (i, (at, radius)) in [(Vec3::new(-105.0, 75.0, -180.0), 42.0), (Vec3::new(120.0, 100.0, -200.0), 34.0), (Vec3::new(95.0, -5.0, -170.0), 24.0)].into_iter().enumerate() {
-        let mut d = MeshData::default();
-        for n in 0..2400 / detail {
-            let t = rng.next();
-            let arm = (n % 3) as f32 * TAU / 3.0 + t * 5.5 + rng.range(-0.4, 0.4);
-            let p = Vec3::new(arm.cos(), arm.sin(), 0.0) * (t * radius + rng.range(0.0, 2.0));
-            let s = rng.range(0.3, 1.1) * (1.25 - t);
-            let core = Vec3::new(1.0, 0.85, 0.6);
-            let rim = [Vec3::new(0.45, 0.6, 1.0), Vec3::new(0.8, 0.45, 1.0), Vec3::new(0.4, 0.95, 0.9)][i];
-            let c = core.lerp(rim, t);
-            let c = [c.x, c.y, c.z, 1.0];
-            quad(&mut d, [p - Vec3::X * s, p - Vec3::Y * s, p + Vec3::X * s, p + Vec3::Y * s], [c; 4]);
-        }
+        let rim = [Vec3::new(0.15, 0.3, 1.0), Vec3::new(0.6, 0.15, 1.0), Vec3::new(0.1, 0.8, 0.7)][i];
+        let mesh = spiral(&mut rng, 2400 / detail, radius, rim);
         let galaxy = joins(&mut commands, 9, Motion::Spin(0.02 + i as f32 * 0.008));
-        commands.spawn((Mesh3d(meshes.add(to_mesh(d))), MeshMaterial3d(dust.clone()), Transform::from_rotation(Quat::from_rotation_x(0.5 - i as f32 * 0.4)), NotShadowCaster, ChildOf(galaxy)));
+        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(dust.clone()), Transform::from_rotation(Quat::from_rotation_x(0.5 - i as f32 * 0.4)), NotShadowCaster, ChildOf(galaxy)));
         // The spin turns the parent; its place lives on the child chain.
         commands.entity(galaxy).insert(Transform::from_translation(at));
     }
+}
+
+/// Six concentric arcs that fade out toward both feet.
+fn rainbow_bands() -> MeshData {
+    let mut bands = MeshData::default();
+    let hues = [[255, 70, 70], [255, 160, 60], [255, 230, 80], [90, 220, 110], [80, 160, 255], [160, 110, 240]];
+    for (i, [r, g, b]) in hues.into_iter().enumerate() {
+        let outer = 62.0 - i as f32 * 1.3;
+        let c = Color::srgb_u8(r, g, b).to_linear() * 0.16;
+        let band = ribbon(64, |t| {
+            let a = t * PI;
+            let dir = Vec3::new(-a.cos(), a.sin(), 0.0);
+            // sin(PI) is slightly negative in f32, and its power would be NaN: a black square.
+            let fade = a.sin().max(0.0).powf(0.6);
+            let colour = [c.red * fade, c.green * fade, c.blue * fade, 1.0];
+            (dir * (outer - 1.3), dir * outer, colour, colour)
+        });
+        let base = bands.positions.len() as u32;
+        bands.positions.extend(band.positions);
+        bands.normals.extend(band.normals);
+        bands.colors.extend(band.colors);
+        bands.indices.extend(band.indices.iter().map(|i| i + base));
+    }
+    bands
+}
+
+/// A flat spiral of dust, warm at the core and `rim`-coloured at its edge.
+pub fn spiral(rng: &mut Rng, dots: usize, radius: f32, rim: Vec3) -> Mesh {
+    let mut d = MeshData::default();
+    for n in 0..dots {
+        let t = rng.next();
+        let arm = (n % 3) as f32 * TAU / 3.0 + t * 5.5 + rng.range(-0.4, 0.4);
+        let p = Vec3::new(arm.cos(), arm.sin(), 0.0) * (t * radius + rng.range(0.0, radius * 0.05));
+        let s = rng.range(0.3, 1.1) * (1.25 - t) * (radius / 34.0).max(0.4);
+        let c = Vec3::new(1.0, 0.85, 0.6).lerp(rim, t);
+        let c = [c.x, c.y, c.z, 1.0];
+        quad(&mut d, [p - Vec3::X * s, p - Vec3::Y * s, p + Vec3::X * s, p + Vec3::Y * s], [c; 4]);
+    }
+    to_mesh(d)
 }
 
 fn leaves(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, game: Res<Game>) {
@@ -507,7 +519,9 @@ fn join(game: Res<Game>, look: Res<Look>, time: Res<Time>, mut q: Query<(&mut Jo
         if game.economy.helpers <= joins.helper {
             joins.age = 0.0;
         }
-        let here = game.economy.helpers > joins.helper && !(far && look.shown > 3.1);
+        // A replay shows each helper only from its own stage on.
+        let early = look.shown < (HELPERS[joins.helper].stage - 1) as f32;
+        let here = game.economy.helpers > joins.helper && !early && !(far && look.shown > 3.1);
         visibility.set_if_neq(if here { Visibility::Inherited } else { Visibility::Hidden });
         if here {
             joins.age += time.delta_secs();
@@ -614,5 +628,15 @@ fn sparks(mut commands: Commands, time: Res<Time>, mut q: Query<(Entity, &mut Sp
         if spark.life <= 0.0 {
             commands.entity(entity).despawn();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_rainbow_colour_is_a_number() {
+        assert!(rainbow_bands().colors.iter().flatten().all(|v| v.is_finite()));
     }
 }

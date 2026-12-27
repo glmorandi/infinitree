@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, Msaa};
 
 use crate::Game;
+use crate::finale::{Blossom, Finale, blossom_mesh};
 use crate::settings::{self, Settings};
 use crate::textures::{Surface, Textures};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
@@ -71,6 +72,8 @@ struct FromGrowth {
 pub struct Look {
     wood: Handle<StandardMaterial>,
     leaves: Handle<StandardMaterial>,
+    worlds: Handle<StandardMaterial>,
+    blossom: (Handle<Mesh>, Handle<StandardMaterial>),
     built: Option<u32>,
     /// Smoothed growth, so scale, sky and camera glide between steps.
     pub shown: f32,
@@ -288,9 +291,13 @@ fn setup(
         base_color_texture: Some(textures.leaf.clone()),
         ..matte.clone()
     });
+    // White emission lit by vertex colour would wash out, so the worlds are simply unlit.
+    let worlds = materials.add(StandardMaterial { base_color: Color::linear_rgb(1.5, 1.5, 1.5), unlit: true, cull_mode: None, ..default() });
+    let petals = materials.add(StandardMaterial { base_color: Color::linear_rgb(1.6, 1.6, 1.6), unlit: true, cull_mode: None, ..default() });
+    let blossom = (meshes.add(blossom_mesh()), petals);
     let start = game.economy.growth() as f32;
     let look_wood = wood.clone();
-    commands.insert_resource(Look { wood, leaves, built: None, shown: start, cheer: 0.0 });
+    commands.insert_resource(Look { wood, leaves, worlds, blossom, built: None, shown: start, cheer: 0.0 });
 
     commands.spawn((
         Camera3d::default(),
@@ -549,17 +556,21 @@ fn graphics(
     }
 }
 
-fn ease(mut look: ResMut<Look>, game: Res<Game>, time: Res<Time>, mut generation: Local<u32>) {
+fn ease(mut look: ResMut<Look>, finale: Res<Finale>, game: Res<Game>, time: Res<Time>, mut generation: Local<u32>) {
     if *generation != game.generation {
         *generation = game.generation;
         look.built = None;
         look.shown = 0.0;
         look.cheer = 0.0;
     }
+    look.cheer = (look.cheer - time.delta_secs() / 6.0).max(0.0);
+    if let Some(g) = finale.replay_growth() {
+        look.shown = g;
+        return;
+    }
     let target = game.economy.growth() as f32;
     let k = 1.0 - (-time.delta_secs() * 3.0 / GROW_SECS).exp();
     look.shown += (target - look.shown) * k;
-    look.cheer = (look.cheer - time.delta_secs() / 6.0).max(0.0);
 }
 
 fn rebuild_tree(
@@ -568,10 +579,15 @@ fn rebuild_tree(
     mut meshes: ResMut<Assets<Mesh>>,
     game: Res<Game>,
     settings: Res<Settings>,
+    finale: Res<Finale>,
     root: Single<Entity, With<TreeRoot>>,
 ) {
     // Catch-up and loading jump straight to the latest step.
-    let step = tree::step_of(game.economy.growth());
+    let step = match finale.replay_growth() {
+        // Half the rebuilds, since a replay crosses every step in half a minute.
+        Some(g) => tree::step_of(f64::from(g)) & !1,
+        None => tree::step_of(game.economy.growth()),
+    };
     if look.built == Some(step) {
         return;
     }
@@ -580,6 +596,22 @@ fn rebuild_tree(
     let t = tree::generate(game.seed, step as f64 / tree::REBUILD_STEPS_PER_STAGE, quality);
     commands.entity(*root).despawn_children().with_children(|root| {
         root.spawn((Mesh3d(meshes.add(to_mesh(t.wood))), MeshMaterial3d(look.wood.clone())));
+        if !t.worlds.positions.is_empty() {
+            root.spawn((Mesh3d(meshes.add(to_mesh(t.worlds))), MeshMaterial3d(look.worlds.clone()), NotShadowCaster));
+        }
+        // They wait, closed, for the finale.
+        if step >= tree::step_of(6.0) {
+            for (i, tip) in t.tips.into_iter().enumerate() {
+                let turn = Quat::from_rotation_y((i as f32 * 2.4).sin() * 0.7) * Quat::from_rotation_x((i as f32 * 1.7).sin() * 0.5);
+                root.spawn((
+                    Blossom((i as f32 * 0.618).fract() * 4.0),
+                    Mesh3d(look.blossom.0.clone()),
+                    MeshMaterial3d(look.blossom.1.clone()),
+                    Transform::from_translation(tip).with_rotation(turn).with_scale(Vec3::ZERO),
+                    NotShadowCaster,
+                ));
+            }
+        }
         for (i, mut cluster) in t.clusters.into_iter().enumerate() {
             if cluster.mesh.positions.is_empty() {
                 continue;
@@ -617,6 +649,7 @@ fn camera(
     time: Res<Time>,
     window: Single<&Window>,
     settings: Res<Settings>,
+    finale: Res<Finale>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
 ) {
     let h = by_stage(DISPLAY_HEIGHT, look.shown);
@@ -626,11 +659,13 @@ fn camera(
     // The camera steps back to take in a new stage, then returns.
     let still = settings.reduce_motion;
     let swell = if still { 1.0 } else { 1.0 + (look.cheer * std::f32::consts::PI).sin() * 0.22 };
-    let distance = (h * by_stage([2.1, 2.6, 2.75, 2.75, 3.15, 3.3, 3.4], look.shown) + 0.2) * back * swell * f32::from(settings.zoom) / 100.0;
+    let distance = (h * by_stage([2.1, 2.6, 2.75, 2.75, 3.15, 3.3, 3.4], look.shown) + 0.2) * back * swell * (1.0 + finale.pull() / back) * f32::from(settings.zoom) / 100.0;
     let yaw = if settings.sway && !still { (time.elapsed_secs() * 0.05).sin() * 0.35 } else { 0.0 };
     let eye_y = h * by_stage([0.95, 0.7, 0.62, 0.55, 0.55, 0.55, 0.55], look.shown) + 0.08;
     camera.translation = Vec3::new(yaw.sin() * distance, eye_y, yaw.cos() * distance);
-    camera.look_at(Vec3::Y * h * by_stage([0.52, 0.5, 0.52, 0.53, 0.47, 0.46, 0.46], look.shown), Vec3::Y);
+    // At the end the tree rises in the frame, leaving the lower half to the credits.
+    let lift = finale.pull() * distance * 0.17 / back;
+    camera.look_at(Vec3::Y * (h * by_stage([0.52, 0.5, 0.52, 0.53, 0.47, 0.46, 0.46], look.shown) - lift), Vec3::Y);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -679,7 +714,7 @@ fn island(look: Res<Look>, mut land: Single<&mut Transform, With<Land>>) {
 }
 
 fn glow(look: Res<Look>, mut materials: ResMut<Assets<StandardMaterial>>, mut last: Local<f32>) {
-    let k = by_stage([1.0, 1.0, 1.0, 1.0, 1.0, 1.7, 2.4], look.shown);
+    let k = by_stage([1.0, 1.0, 1.0, 1.0, 1.0, 1.2, 1.35], look.shown);
     if (k - *last).abs() > 0.02
         && let Some(mut leaves) = materials.get_mut(&look.leaves)
     {

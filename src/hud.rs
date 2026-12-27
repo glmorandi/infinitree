@@ -7,6 +7,7 @@ use bevy::ui_widgets::{Activate, Button, observe};
 use crate::audio::Chime;
 use crate::feel::Pop;
 use crate::economy::{self, Economy, HELPERS, STAGE_NAMES, UPGRADES};
+use crate::finale::Finale;
 use crate::tree::by_stage;
 use crate::menu::{Menu, MenuSystems, Screen};
 use crate::settings::{ADMIRE, PAUSE, Settings, TAP, key_name};
@@ -39,6 +40,7 @@ enum Label {
     Name(usize),
     Detail(usize),
     Ending,
+    Encore,
 }
 
 /// Menus that step aside while the player just admires the tree.
@@ -75,6 +77,10 @@ struct Segment(usize);
 
 #[derive(Component)]
 struct EndingCard;
+
+/// Brings the credits back, or cuts a replay short.
+#[derive(Component)]
+struct Encore;
 
 #[derive(Component)]
 struct Floating(f32);
@@ -212,6 +218,20 @@ fn setup(mut commands: Commands) {
             )));
             row.spawn((
                 Chrome,
+                Encore,
+                corner(Label::Encore),
+                Backing(INK_SOFT),
+                observe(|_: On<Activate>, mut finale: ResMut<Finale>, mut toast: ResMut<Toast>, mut chime: MessageWriter<Chime>| {
+                    chime.write(Chime::Menu);
+                    if finale.replay_growth().is_some() {
+                        finale.skip();
+                    } else {
+                        toast.admiring = false;
+                    }
+                }),
+            ));
+            row.spawn((
+                Chrome,
                 corner(Label::Pause),
                 Backing(INK_SOFT),
                 observe(|_: On<Activate>, mut menu: ResMut<Menu>, mut chime: MessageWriter<Chime>| {
@@ -274,7 +294,8 @@ fn setup(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
-            bottom: px(48),
+            bottom: px(16),
+            padding: UiRect::horizontal(px(12)),
             justify_content: JustifyContent::Center,
             display: Display::None,
             ..default()
@@ -284,13 +305,17 @@ fn setup(mut commands: Commands) {
             Node {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                row_gap: px(16),
-                max_width: percent(92),
-                ..rounded(24.0, UiRect::all(px(24)))
+                row_gap: px(10),
+                max_width: px(560),
+                ..rounded(24.0, UiRect::all(px(18)))
             },
             BackgroundColor(INK),
             children![
-                (Label::Ending, text(16.0, TEXT), TextLayout::justify(Justify::Center)),
+                (Label::Ending, text(14.0, TEXT), TextLayout::justify(Justify::Center)),
+                (
+                    corner_text("Watch it grow again"),
+                    observe(|_: On<Activate>, mut finale: ResMut<Finale>| finale.watch_again()),
+                ),
                 (
                     corner_text("Keep admiring"),
                     observe(|_: On<Activate>, mut toast: ResMut<Toast>| toast.admiring = true),
@@ -447,8 +472,17 @@ fn fade(toast: Res<Toast>, time: Res<Time>, mut q: Query<(&Label, &mut TextColor
     }
 }
 
-fn ending(toast: Res<Toast>, mut card: Single<&mut Node, With<EndingCard>>) {
-    let display = if toast.ended && !toast.admiring { Display::Flex } else { Display::None };
+fn ending(
+    toast: Res<Toast>,
+    finale: Res<Finale>,
+    mut card: Single<&mut Node, With<EndingCard>>,
+    mut encore: Single<&mut Node, (With<Encore>, Without<EndingCard>)>,
+) {
+    let wanted = if finale.replay_growth().is_some() || (finale.credits() && toast.admiring) { Display::Flex } else { Display::None };
+    if encore.display != wanted {
+        encore.display = wanted;
+    }
+    let display = if finale.credits() && !toast.admiring { Display::Flex } else { Display::None };
     if card.display != display {
         card.display = display;
     }
@@ -463,6 +497,15 @@ fn duration(secs: f64) -> String {
     }
 }
 
+/// The helpers that joined, for the credits.
+fn company(e: &Economy) -> String {
+    let names: Vec<_> = e.joined().map(|h| h.name).collect();
+    if names.is_empty() {
+        return "the meadow".into();
+    }
+    names.join(", ")
+}
+
 /// How long until a price is in reach at the current rate, for the end of a shop line.
 fn wait(cost: f64, essence: f64, rate: f64) -> String {
     if essence >= cost || rate <= 0.0 {
@@ -471,7 +514,7 @@ fn wait(cost: f64, essence: f64, rate: f64) -> String {
     format!("    {}", duration(((cost - essence) / rate).ceil()))
 }
 
-fn labels(game: Res<Game>, toast: Res<Toast>, admiring: Res<Admiring>, settings: Res<Settings>, mut q: Query<(&Label, &mut Text)>) {
+fn labels(game: Res<Game>, finale: Res<Finale>, toast: Res<Toast>, admiring: Res<Admiring>, settings: Res<Settings>, mut q: Query<(&Label, &mut Text)>) {
     let e = &game.economy;
     for (label, mut text) in &mut q {
         let value = match *label {
@@ -481,13 +524,15 @@ fn labels(game: Res<Game>, toast: Res<Toast>, admiring: Res<Admiring>, settings:
             Label::Stage if e.ended() => "Complete".into(),
             Label::Stage => format!("{}   {}", STAGE_NAMES[e.stage() - 1], height_label(e.growth())),
             Label::Ending => format!(
-                "Infinitree\nFrom a single leaf to infinity.\nYou nurtured it for {}.",
+                "Infinitree\nFrom a single leaf to infinity.\nWith you along the way: {}.\nYou nurtured it for {}. Thank you.",
+                company(e),
                 duration(game.played)
             ),
             Label::Hint if e.lifetime < 1.0 => format!("Tap the sprout (or press {}) to help it grow", key_name(settings.keys[TAP])),
             Label::Hint if e.levels[0] == 0 && e.can_buy(0) && e.lifetime < 200.0 => "The watering can is ready".into(),
             Label::Hint => String::new(),
             Label::Toast => toast.text.clone(),
+            Label::Encore => if finale.replay_growth().is_some() { "Skip" } else { "Credits" }.into(),
             Label::Admire => if admiring.0 { "Show menu" } else { "Admire" }.into(),
             Label::Pause => format!("Menu ({})", key_name(settings.keys[PAUSE])),
             Label::Sound => if game.muted { "Sound off" } else { "Sound on" }.into(),
