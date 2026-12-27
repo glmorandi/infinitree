@@ -659,12 +659,12 @@ fn camera(
     // The camera steps back to take in a new stage, then returns.
     let still = settings.reduce_motion;
     let swell = if still { 1.0 } else { 1.0 + (look.cheer * std::f32::consts::PI).sin() * 0.22 };
-    let distance = (h * by_stage([2.1, 2.6, 2.75, 2.75, 3.15, 3.3, 3.4], look.shown) + 0.2) * back * swell * (1.0 + finale.pull()) * f32::from(settings.zoom) / 100.0;
+    let distance = (h * by_stage([2.1, 2.6, 2.75, 2.75, 3.15, 3.3, 3.4], look.shown) + 0.2) * back * swell * (1.0 + finale.pull() / back) * f32::from(settings.zoom) / 100.0;
     let yaw = if settings.sway && !still { (time.elapsed_secs() * 0.05).sin() * 0.35 } else { 0.0 };
     let eye_y = h * by_stage([0.95, 0.7, 0.62, 0.55, 0.55, 0.55, 0.55], look.shown) + 0.08;
     camera.translation = Vec3::new(yaw.sin() * distance, eye_y, yaw.cos() * distance);
     // At the end the tree rises in the frame, leaving the lower half to the credits.
-    let lift = finale.pull() * distance * 0.17;
+    let lift = finale.pull() * distance * 0.17 / back;
     camera.look_at(Vec3::Y * (h * by_stage([0.52, 0.5, 0.52, 0.53, 0.47, 0.46, 0.46], look.shown) - lift), Vec3::Y);
 }
 
