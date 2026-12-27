@@ -3,6 +3,7 @@
 mod audio;
 mod economy;
 mod feel;
+mod finale;
 mod hud;
 mod menu;
 mod quality;
@@ -263,7 +264,7 @@ fn main() {
         .insert_resource(settings)
         .insert_resource(device)
         .insert_resource(menu)
-        .add_plugins((scene::ScenePlugin, world::WorldPlugin, hud::HudPlugin, audio::AudioPlugin, menu::MenuPlugin, feel::FeelPlugin, quality::QualityPlugin, wind::WindPlugin))
+        .add_plugins((scene::ScenePlugin, world::WorldPlugin, hud::HudPlugin, audio::AudioPlugin, menu::MenuPlugin, feel::FeelPlugin, quality::QualityPlugin, wind::WindPlugin, finale::FinalePlugin))
         .add_systems(Update, (earn, fit_ui, keep_settings, loaded, resize_canvas))
 
         .run();

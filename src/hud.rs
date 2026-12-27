@@ -7,6 +7,7 @@ use bevy::ui_widgets::{Activate, Button, observe};
 use crate::audio::Chime;
 use crate::feel::Pop;
 use crate::economy::{self, Economy, HELPERS, STAGE_NAMES, UPGRADES};
+use crate::finale::Finale;
 use crate::tree::by_stage;
 use crate::menu::{Menu, MenuSystems, Screen};
 use crate::settings::{ADMIRE, PAUSE, Settings, TAP, key_name};
@@ -447,8 +448,8 @@ fn fade(toast: Res<Toast>, time: Res<Time>, mut q: Query<(&Label, &mut TextColor
     }
 }
 
-fn ending(toast: Res<Toast>, mut card: Single<&mut Node, With<EndingCard>>) {
-    let display = if toast.ended && !toast.admiring { Display::Flex } else { Display::None };
+fn ending(toast: Res<Toast>, finale: Res<Finale>, mut card: Single<&mut Node, With<EndingCard>>) {
+    let display = if finale.credits() && !toast.admiring { Display::Flex } else { Display::None };
     if card.display != display {
         card.display = display;
     }
@@ -461,6 +462,15 @@ fn duration(secs: f64) -> String {
         60..3600 => format!("{}m", s / 60),
         _ => format!("{}h {:02}m", s / 3600, s % 3600 / 60),
     }
+}
+
+/// The helpers that joined, three to a line for the credits.
+fn company(e: &Economy) -> String {
+    let names: Vec<_> = e.joined().map(|h| h.name).collect();
+    if names.is_empty() {
+        return "the meadow".into();
+    }
+    names.chunks(3).map(|line| line.join(", ")).collect::<Vec<_>>().join("\n")
 }
 
 /// How long until a price is in reach at the current rate, for the end of a shop line.
@@ -481,7 +491,8 @@ fn labels(game: Res<Game>, toast: Res<Toast>, admiring: Res<Admiring>, settings:
             Label::Stage if e.ended() => "Complete".into(),
             Label::Stage => format!("{}   {}", STAGE_NAMES[e.stage() - 1], height_label(e.growth())),
             Label::Ending => format!(
-                "Infinitree\nFrom a single leaf to infinity.\nYou nurtured it for {}.",
+                "Infinitree\nFrom a single leaf to infinity.\n\nWith you along the way\n{}\n\nYou nurtured it for {}.\nThank you.",
+                company(e),
                 duration(game.played)
             ),
             Label::Hint if e.lifetime < 1.0 => format!("Tap the sprout (or press {}) to help it grow", key_name(settings.keys[TAP])),

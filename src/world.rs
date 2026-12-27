@@ -446,23 +446,28 @@ fn helpers(
     // 9: spiral galaxies
     let dust = materials.add(unlit(Color::linear_rgb(2.6, 2.6, 2.6)));
     for (i, (at, radius)) in [(Vec3::new(-105.0, 75.0, -180.0), 42.0), (Vec3::new(120.0, 100.0, -200.0), 34.0), (Vec3::new(95.0, -5.0, -170.0), 24.0)].into_iter().enumerate() {
-        let mut d = MeshData::default();
-        for n in 0..2400 / detail {
-            let t = rng.next();
-            let arm = (n % 3) as f32 * TAU / 3.0 + t * 5.5 + rng.range(-0.4, 0.4);
-            let p = Vec3::new(arm.cos(), arm.sin(), 0.0) * (t * radius + rng.range(0.0, 2.0));
-            let s = rng.range(0.3, 1.1) * (1.25 - t);
-            let core = Vec3::new(1.0, 0.85, 0.6);
-            let rim = [Vec3::new(0.45, 0.6, 1.0), Vec3::new(0.8, 0.45, 1.0), Vec3::new(0.4, 0.95, 0.9)][i];
-            let c = core.lerp(rim, t);
-            let c = [c.x, c.y, c.z, 1.0];
-            quad(&mut d, [p - Vec3::X * s, p - Vec3::Y * s, p + Vec3::X * s, p + Vec3::Y * s], [c; 4]);
-        }
+        let rim = [Vec3::new(0.45, 0.6, 1.0), Vec3::new(0.8, 0.45, 1.0), Vec3::new(0.4, 0.95, 0.9)][i];
+        let mesh = spiral(&mut rng, 2400 / detail, radius, rim);
         let galaxy = joins(&mut commands, 9, Motion::Spin(0.02 + i as f32 * 0.008));
-        commands.spawn((Mesh3d(meshes.add(to_mesh(d))), MeshMaterial3d(dust.clone()), Transform::from_rotation(Quat::from_rotation_x(0.5 - i as f32 * 0.4)), NotShadowCaster, ChildOf(galaxy)));
+        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(dust.clone()), Transform::from_rotation(Quat::from_rotation_x(0.5 - i as f32 * 0.4)), NotShadowCaster, ChildOf(galaxy)));
         // The spin turns the parent; its place lives on the child chain.
         commands.entity(galaxy).insert(Transform::from_translation(at));
     }
+}
+
+/// A flat spiral of dust, warm at the core and `rim`-coloured at its edge.
+pub fn spiral(rng: &mut Rng, dots: usize, radius: f32, rim: Vec3) -> Mesh {
+    let mut d = MeshData::default();
+    for n in 0..dots {
+        let t = rng.next();
+        let arm = (n % 3) as f32 * TAU / 3.0 + t * 5.5 + rng.range(-0.4, 0.4);
+        let p = Vec3::new(arm.cos(), arm.sin(), 0.0) * (t * radius + rng.range(0.0, radius * 0.05));
+        let s = rng.range(0.3, 1.1) * (1.25 - t) * (radius / 34.0).max(0.4);
+        let c = Vec3::new(1.0, 0.85, 0.6).lerp(rim, t);
+        let c = [c.x, c.y, c.z, 1.0];
+        quad(&mut d, [p - Vec3::X * s, p - Vec3::Y * s, p + Vec3::X * s, p + Vec3::Y * s], [c; 4]);
+    }
+    to_mesh(d)
 }
 
 fn leaves(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, game: Res<Game>) {

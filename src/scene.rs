@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, Msaa};
 
 use crate::Game;
+use crate::finale::{Blossom, Finale, blossom_mesh};
 use crate::settings::{self, Settings};
 use crate::textures::{Surface, Textures};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
@@ -72,6 +73,7 @@ pub struct Look {
     wood: Handle<StandardMaterial>,
     leaves: Handle<StandardMaterial>,
     worlds: Handle<StandardMaterial>,
+    blossom: (Handle<Mesh>, Handle<StandardMaterial>),
     built: Option<u32>,
     /// Smoothed growth, so scale, sky and camera glide between steps.
     pub shown: f32,
@@ -291,9 +293,11 @@ fn setup(
     });
     // White emission lit by vertex colour would wash out, so the worlds are simply unlit.
     let worlds = materials.add(StandardMaterial { base_color: Color::linear_rgb(1.5, 1.5, 1.5), unlit: true, cull_mode: None, ..default() });
+    let petals = materials.add(StandardMaterial { base_color: Color::linear_rgb(2.5, 2.5, 2.5), unlit: true, cull_mode: None, ..default() });
+    let blossom = (meshes.add(blossom_mesh()), petals);
     let start = game.economy.growth() as f32;
     let look_wood = wood.clone();
-    commands.insert_resource(Look { wood, leaves, worlds, built: None, shown: start, cheer: 0.0 });
+    commands.insert_resource(Look { wood, leaves, worlds, blossom, built: None, shown: start, cheer: 0.0 });
 
     commands.spawn((
         Camera3d::default(),
@@ -586,6 +590,19 @@ fn rebuild_tree(
         if !t.worlds.positions.is_empty() {
             root.spawn((Mesh3d(meshes.add(to_mesh(t.worlds))), MeshMaterial3d(look.worlds.clone()), NotShadowCaster));
         }
+        // They wait, closed, for the finale.
+        if step >= tree::step_of(6.0) {
+            for (i, tip) in t.tips.into_iter().enumerate() {
+                let turn = Quat::from_rotation_y((i as f32 * 2.4).sin() * 0.7) * Quat::from_rotation_x((i as f32 * 1.7).sin() * 0.5);
+                root.spawn((
+                    Blossom((i as f32 * 0.618).fract() * 4.0),
+                    Mesh3d(look.blossom.0.clone()),
+                    MeshMaterial3d(look.blossom.1.clone()),
+                    Transform::from_translation(tip).with_rotation(turn).with_scale(Vec3::ZERO),
+                    NotShadowCaster,
+                ));
+            }
+        }
         for (i, mut cluster) in t.clusters.into_iter().enumerate() {
             if cluster.mesh.positions.is_empty() {
                 continue;
@@ -623,6 +640,7 @@ fn camera(
     time: Res<Time>,
     window: Single<&Window>,
     settings: Res<Settings>,
+    finale: Res<Finale>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
 ) {
     let h = by_stage(DISPLAY_HEIGHT, look.shown);
@@ -632,7 +650,7 @@ fn camera(
     // The camera steps back to take in a new stage, then returns.
     let still = settings.reduce_motion;
     let swell = if still { 1.0 } else { 1.0 + (look.cheer * std::f32::consts::PI).sin() * 0.22 };
-    let distance = (h * by_stage([2.1, 2.6, 2.75, 2.75, 3.15, 3.3, 3.4], look.shown) + 0.2) * back * swell * f32::from(settings.zoom) / 100.0;
+    let distance = (h * by_stage([2.1, 2.6, 2.75, 2.75, 3.15, 3.3, 3.4], look.shown) + 0.2) * back * swell * (1.0 + finale.pull()) * f32::from(settings.zoom) / 100.0;
     let yaw = if settings.sway && !still { (time.elapsed_secs() * 0.05).sin() * 0.35 } else { 0.0 };
     let eye_y = h * by_stage([0.95, 0.7, 0.62, 0.55, 0.55, 0.55, 0.55], look.shown) + 0.08;
     camera.translation = Vec3::new(yaw.sin() * distance, eye_y, yaw.cos() * distance);
