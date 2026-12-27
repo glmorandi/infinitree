@@ -12,6 +12,8 @@ Bevy 0.20 compiled to WebAssembly (WebGL 2). No asset files: meshes, textures an
 | `src/settings.rs` | player preferences and their stored form, unit tested |
 | `src/quality.rs` | automatic preset from the measured frame rate, unit tested |
 | `src/wind.rs`, `src/wind.wesl` | meadow wind in the vertex shader |
+| `src/finale.rs` | ending sequence and growth replay, timing unit tested |
+| `src/moments.rs` | rare ambient sights, schedule unit tested |
 | `src/feel.rs` | button and pop motion |
 | `src/textures.rs` | tileable textures and normal maps built at start-up |
 | `src/save.rs` | versioned text save; settings under their own key |

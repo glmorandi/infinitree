@@ -1,6 +1,6 @@
 # Infinitree — Game Design Document
 
-**Version:** 0.7 · **Updated:** 2026-12-27 · [Features](#feature-index) · [Decisions](#decisions) · [Change log](#change-log) · [Architecture](ARCHITECTURE.md)
+**Version:** 0.8 · **Updated:** 2026-12-27 · [Features](#feature-index) · [Decisions](#decisions) · [Change log](#change-log) · [Architecture](ARCHITECTURE.md)
 
 ## Summary
 A relaxing 3D incremental game in which you nurture a sprout into a tree that reaches beyond the universe. You click, buy upgrades and let the tree grow on its own while the world changes around it. It has a definitive ending after 3–5 hours: no prestige, no reset, no endless grind.
@@ -39,7 +39,8 @@ click → Essence → buy an upgrade or invite a helper → the tree grows on it
 | Web build and deploy | in progress | MVP | WASM build published to GitHub Pages | — |
 | Save and catch-up | in progress | later | Browser save of seed and progress | — |
 | Environment stages | in progress | later | Meadow → awakening → ancient forest → sky → cosmos → Infinitree | — |
-| Ending | in progress | later | Final transformation, cinematic view and completion screen | — |
+| Ending | implemented | later | Blossoms, the camera draws back among other universes, then credits; the growth can be replayed in 30 s | — |
+| Rare moments | implemented | later | Shooting star, fireflies at night, a fox asleep by the trunk; nothing to collect | — |
 | Menus and settings | implemented | MVP | Title and pause menus, restart; graphics presets, four volumes, camera, key remapping, accessibility; all saved | — |
 
 ## Stages
@@ -81,6 +82,7 @@ Stages are reached by growth, not by timers. Times are targets; thresholds are i
 - **Risk, beauty:** procedural trees can look mechanical. Judge the M1 sprout and a stage 3 test tree by eye early.
 
 ## Change log
+**0.8 (2026-12-27):** stars for leaves in stage 5 and worlds on the branches in stage 6; finale with blossoms, other universes, credits and a growth replay; shooting star, fireflies and a sleeping fox.
 **0.7 (2026-12-27):** automatic graphics preset per device that steps down when frames are slow; resolution setting on the web; wind in grass and flowers; bluer, brighter daytime sky.
 **0.6 (2026-12-27):** polish: buttons answer hover and press, shop shows the wait for a price, title and pause stand beside the tree, pausing saves, sound fades in and softens while paused.
 **0.5 (2026-12-27):** title, pause and settings menus; restart with confirmation; separate music, nature and effect volumes; painterly ground, bark, rock and grass; nothing grows while a menu is open.

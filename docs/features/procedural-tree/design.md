@@ -48,7 +48,7 @@ Target devices: a mid-range laptop with integrated graphics and a mid-range phon
 
 ## Open questions
 - [ASSUMPTION] No player control over the tree's shape or colour.
-- Do stages 5–6 need their own geometry, or only materials, effects and scenery around the stage 4 tree?
 
 ## History
+- 2026-12-27: stages 5–6 got their own geometry: leaves turn into stars, worlds hang from the branches.
 - 2026-12-27: designed; implemented with merged leaf meshes instead of instancing.
