@@ -3,6 +3,7 @@
 use crate::economy::{Economy, HELPERS, UPGRADES};
 
 const KEY: &str = "infinitree.save";
+const SETTINGS_KEY: &str = "infinitree.settings";
 const VERSION: &str = "2";
 
 #[derive(Debug, PartialEq)]
@@ -55,15 +56,13 @@ fn storage() -> Option<web_sys::Storage> {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn read() -> Option<String> {
-    storage()?.get_item(KEY).ok()?
+fn read_key(key: &str) -> Option<String> {
+    storage()?.get_item(key).ok()?
 }
 
 #[cfg(target_arch = "wasm32")]
-fn write(text: &str) {
-    if storage().is_none_or(|s| s.set_item(KEY, text).is_err()) {
-        bevy::log::warn!("progress could not be saved");
-    }
+fn write_key(key: &str, text: &str) -> bool {
+    storage().is_some_and(|s| s.set_item(key, text).is_ok())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -72,15 +71,13 @@ pub fn now() -> f64 {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn read() -> Option<String> {
-    std::fs::read_to_string(format!("target/{KEY}")).ok()
+fn read_key(key: &str) -> Option<String> {
+    std::fs::read_to_string(format!("target/{key}")).ok()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write(text: &str) {
-    if let Err(e) = std::fs::write(format!("target/{KEY}"), text) {
-        bevy::log::warn!("progress could not be saved: {e}");
-    }
+fn write_key(key: &str, text: &str) -> bool {
+    std::fs::write(format!("target/{key}"), text).is_ok()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -88,11 +85,29 @@ pub fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
-pub fn store(game: &crate::Game) {
+pub fn read() -> Option<String> {
+    read_key(KEY)
+}
+
+/// Keeps an unreadable save aside, so starting over does not destroy it.
+pub fn set_aside(text: &str) {
+    write_key(&format!("{KEY}.unreadable"), text);
+}
+
+pub fn read_settings() -> Option<String> {
+    read_key(SETTINGS_KEY)
+}
+
+pub fn store_settings(text: &str) {
+    write_key(SETTINGS_KEY, text);
+}
+
+/// False when the browser refused to keep the progress.
+pub fn store(game: &crate::Game) -> bool {
     if game.preview {
-        return;
+        return true;
     }
-    write(&encode(&Save { seed: game.seed, economy: game.economy.clone(), at: now(), muted: game.muted, played: game.played }));
+    write_key(KEY, &encode(&Save { seed: game.seed, economy: game.economy.clone(), at: now(), muted: game.muted, played: game.played }))
 }
 
 #[cfg(test)]
