@@ -294,7 +294,8 @@ fn setup(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
-            bottom: px(48),
+            bottom: px(16),
+            padding: UiRect::horizontal(px(12)),
             justify_content: JustifyContent::Center,
             display: Display::None,
             ..default()
@@ -304,13 +305,13 @@ fn setup(mut commands: Commands) {
             Node {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                row_gap: px(16),
-                max_width: percent(92),
-                ..rounded(24.0, UiRect::all(px(24)))
+                row_gap: px(10),
+                max_width: px(560),
+                ..rounded(24.0, UiRect::all(px(18)))
             },
             BackgroundColor(INK),
             children![
-                (Label::Ending, text(16.0, TEXT), TextLayout::justify(Justify::Center)),
+                (Label::Ending, text(14.0, TEXT), TextLayout::justify(Justify::Center)),
                 (
                     corner_text("Watch it grow again"),
                     observe(|_: On<Activate>, mut finale: ResMut<Finale>| finale.watch_again()),
@@ -496,13 +497,13 @@ fn duration(secs: f64) -> String {
     }
 }
 
-/// The helpers that joined, three to a line for the credits.
+/// The helpers that joined, for the credits.
 fn company(e: &Economy) -> String {
     let names: Vec<_> = e.joined().map(|h| h.name).collect();
     if names.is_empty() {
         return "the meadow".into();
     }
-    names.chunks(3).map(|line| line.join(", ")).collect::<Vec<_>>().join("\n")
+    names.join(", ")
 }
 
 /// How long until a price is in reach at the current rate, for the end of a shop line.
@@ -523,7 +524,7 @@ fn labels(game: Res<Game>, finale: Res<Finale>, toast: Res<Toast>, admiring: Res
             Label::Stage if e.ended() => "Complete".into(),
             Label::Stage => format!("{}   {}", STAGE_NAMES[e.stage() - 1], height_label(e.growth())),
             Label::Ending => format!(
-                "Infinitree\nFrom a single leaf to infinity.\n\nWith you along the way\n{}\n\nYou nurtured it for {}.\nThank you.",
+                "Infinitree\nFrom a single leaf to infinity.\nWith you along the way: {}.\nYou nurtured it for {}. Thank you.",
                 company(e),
                 duration(game.played)
             ),

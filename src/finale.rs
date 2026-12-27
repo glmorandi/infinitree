@@ -83,7 +83,7 @@ struct Universe(f32);
 pub fn blossom_mesh() -> Mesh {
     let mut d = MeshData::default();
     let heart = [1.0, 0.75, 0.2, 1.0];
-    let petal = [1.0, 0.55, 0.75, 1.0];
+    let petal = [1.0, 0.12, 0.45, 1.0];
     for i in 0..=10 {
         let a = i as f32 / 10.0 * std::f32::consts::TAU;
         let reach = if i % 2 == 0 { 1.0 } else { 0.45 };
@@ -141,7 +141,7 @@ fn advance(mut finale: ResMut<Finale>, game: Res<Game>, menu: Res<Menu>, setting
 
 fn blossoms(finale: Res<Finale>, mut q: Query<(&Blossom, &mut Transform)>) {
     for (blossom, mut t) in &mut q {
-        t.scale = Vec3::splat(0.022 * finale.bloom(blossom.0));
+        t.scale = Vec3::splat(0.036 * finale.bloom(blossom.0));
     }
 }
 

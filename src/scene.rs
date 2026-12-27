@@ -293,7 +293,7 @@ fn setup(
     });
     // White emission lit by vertex colour would wash out, so the worlds are simply unlit.
     let worlds = materials.add(StandardMaterial { base_color: Color::linear_rgb(1.5, 1.5, 1.5), unlit: true, cull_mode: None, ..default() });
-    let petals = materials.add(StandardMaterial { base_color: Color::linear_rgb(2.5, 2.5, 2.5), unlit: true, cull_mode: None, ..default() });
+    let petals = materials.add(StandardMaterial { base_color: Color::linear_rgb(1.6, 1.6, 1.6), unlit: true, cull_mode: None, ..default() });
     let blossom = (meshes.add(blossom_mesh()), petals);
     let start = game.economy.growth() as f32;
     let look_wood = wood.clone();
@@ -663,7 +663,9 @@ fn camera(
     let yaw = if settings.sway && !still { (time.elapsed_secs() * 0.05).sin() * 0.35 } else { 0.0 };
     let eye_y = h * by_stage([0.95, 0.7, 0.62, 0.55, 0.55, 0.55, 0.55], look.shown) + 0.08;
     camera.translation = Vec3::new(yaw.sin() * distance, eye_y, yaw.cos() * distance);
-    camera.look_at(Vec3::Y * h * by_stage([0.52, 0.5, 0.52, 0.53, 0.47, 0.46, 0.46], look.shown), Vec3::Y);
+    // At the end the tree rises in the frame, leaving the lower half to the credits.
+    let lift = finale.pull() * distance * 0.17;
+    camera.look_at(Vec3::Y * (h * by_stage([0.52, 0.5, 0.52, 0.53, 0.47, 0.46, 0.46], look.shown) - lift), Vec3::Y);
 }
 
 #[allow(clippy::too_many_arguments)]
