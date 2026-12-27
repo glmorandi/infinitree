@@ -1,5 +1,6 @@
 //! Infinitree: grow a sprout into an impossibly large tree. Design: docs/GDD.md.
 
+mod audio;
 mod economy;
 mod hud;
 mod save;
@@ -145,7 +146,7 @@ fn main() {
                 .set(AssetPlugin { meta_check: AssetMetaCheck::Never, ..default() }),
         )
         .insert_resource(game)
-        .add_plugins((scene::ScenePlugin, hud::HudPlugin))
+        .add_plugins((scene::ScenePlugin, hud::HudPlugin, audio::AudioPlugin))
         .add_systems(Update, (earn, fit_ui))
         .run();
 }

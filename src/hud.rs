@@ -4,6 +4,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button, observe};
 
+use crate::audio::Chime;
 use crate::economy::{self, Economy, HELPERS, STAGE_NAMES, UPGRADES};
 use crate::tree::by_stage;
 use crate::{Game, save};
@@ -190,8 +191,9 @@ fn setup(mut commands: Commands, game: Res<Game>) {
             HelperButton,
             BackgroundColor(BUTTON_OFF),
             children![(Label::Helper, text(14.0, TEXT), Pickable::IGNORE)],
-            observe(|_: On<Activate>, mut game: ResMut<Game>| {
+            observe(|_: On<Activate>, mut game: ResMut<Game>, mut chime: MessageWriter<Chime>| {
                 if game.economy.invite_helper() {
+                    chime.write(Chime);
                     save::store(&game);
                 }
             }),
@@ -211,8 +213,9 @@ fn setup(mut commands: Commands, game: Res<Game>) {
                 UpgradeButton(i),
                 BackgroundColor(BUTTON_OFF),
                 children![(Label::Upgrade(i), text(14.0, TEXT), Pickable::IGNORE)],
-                observe(move |_: On<Activate>, mut game: ResMut<Game>| {
+                observe(move |_: On<Activate>, mut game: ResMut<Game>, mut chime: MessageWriter<Chime>| {
                     if game.economy.buy(i) {
+                        chime.write(Chime);
                         save::store(&game);
                     }
                 }),
@@ -275,10 +278,12 @@ fn setup(mut commands: Commands, game: Res<Game>) {
 fn key_tap(
     keys: Res<ButtonInput<KeyCode>>,
     mut game: ResMut<Game>,
+    mut chime: MessageWriter<Chime>,
     time: Res<Time<Real>>,
 ) {
     if keys.any_just_pressed([KeyCode::Space, KeyCode::Enter]) && game.tap(time.elapsed_secs_f64()).is_some() {
         game.last_click = time.elapsed_secs();
+        chime.write(Chime);
     }
 }
 
@@ -286,12 +291,14 @@ fn tap(
     press: On<PointerPress>,
     mut commands: Commands,
     mut game: ResMut<Game>,
+    mut chime: MessageWriter<Chime>,
     time: Res<Time<Real>>,
     scale: Res<UiScale>,
 ) {
     let now = time.elapsed_secs_f64();
     let Some(gained) = game.tap(now) else { return };
     game.last_click = time.elapsed_secs();
+    chime.write(Chime);
     let at = press.pointer.position / scale.0;
     commands.spawn((
         Node { position_type: PositionType::Absolute, left: px(at.x - 10.0), top: px(at.y - 34.0), ..default() },
