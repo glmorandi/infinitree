@@ -1,0 +1,268 @@
+//! Ambient sound synthesised at start-up, so there are no files to download.
+
+use bevy::audio::Volume;
+use bevy::prelude::*;
+
+use crate::Game;
+use crate::menu::{Menu, Screen};
+use crate::settings::Settings;
+use crate::tree::Rng;
+
+const RATE: u32 = 22_050;
+const LOOP_SECS: f32 = 24.0;
+const TAU: f32 = std::f32::consts::TAU;
+
+#[derive(Resource)]
+pub struct Sounds {
+    music: Handle<AudioSource>,
+    nature: Handle<AudioSource>,
+    pluck: [Handle<AudioSource>; 5],
+    buy: Handle<AudioSource>,
+    milestone: Handle<AudioSource>,
+    menu: Handle<AudioSource>,
+    next: usize,
+    started: bool,
+}
+
+#[derive(Component)]
+struct Looping {
+    is_music: bool,
+}
+
+#[derive(Component)]
+struct Effect;
+
+/// A sound to play, in rising order of importance.
+#[derive(Message, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Chime {
+    Menu,
+    Tap,
+    Buy,
+    Milestone,
+}
+
+pub struct AudioPlugin;
+
+impl Plugin for AudioPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<Chime>()
+            .add_systems(Startup, setup)
+            .add_systems(Update, (play, mix));
+    }
+}
+
+fn wav(samples: &[f32]) -> AudioSource {
+    let data = (samples.len() * 2) as u32;
+    let mut b = Vec::with_capacity(44 + data as usize);
+    b.extend(b"RIFF");
+    b.extend((36 + data).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    b.extend(1u16.to_le_bytes()); // PCM
+    b.extend(1u16.to_le_bytes()); // mono
+    b.extend(RATE.to_le_bytes());
+    b.extend((RATE * 2).to_le_bytes());
+    b.extend(2u16.to_le_bytes());
+    b.extend(16u16.to_le_bytes());
+    b.extend(b"data");
+    b.extend(data.to_le_bytes());
+    for s in samples {
+        b.extend(((s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes());
+    }
+    AudioSource { bytes: b.into() }
+}
+
+fn loop_len() -> usize {
+    (LOOP_SECS * RATE as f32) as usize
+}
+
+/// Whole cycles per loop keep every tone continuous at the seam.
+fn tone(hz: f32, t: f32) -> f32 {
+    (TAU * (hz * LOOP_SECS).round() / LOOP_SECS * t).sin()
+}
+
+/// A slow pad whose chord tones swell at their own pace.
+fn music() -> Vec<f32> {
+    (0..loop_len())
+        .map(|i| {
+            let t = i as f32 / RATE as f32;
+            let mut pad = 0.0;
+            for (j, hz) in [130.81, 196.0, 261.63, 329.63, 440.0].iter().enumerate() {
+                let swell = 0.5 + 0.5 * tone((j + 1) as f32 / LOOP_SECS, t);
+                pad += (tone(*hz, t) + tone(hz * 1.003, t)) * swell / (j + 2) as f32;
+            }
+            pad * 0.05
+        })
+        .collect()
+}
+
+/// Wind and a few birds.
+fn nature() -> Vec<f32> {
+    let n = loop_len();
+    let mut rng = Rng(5);
+    let fade = RATE as usize;
+    let mut wind = Vec::with_capacity(n + fade);
+    let (mut low, mut lower) = (0.0f32, 0.0f32);
+    for _ in 0..n + fade {
+        low += (rng.range(-1.0, 1.0) - low) * 0.06;
+        lower += (low - lower) * 0.02;
+        wind.push(low - lower);
+    }
+    let mut out: Vec<f32> = (0..n)
+        .map(|i| {
+            let w = if i < fade {
+                let k = i as f32 / fade as f32;
+                wind[i] * k + wind[n + i] * (1.0 - k)
+            } else {
+                wind[i]
+            };
+            w * (0.65 + 0.35 * tone(1.0 / 8.0, i as f32 / RATE as f32)) * 0.7
+        })
+        .collect();
+    for bird in 0..9 {
+        let start = ((bird as f32 * 2.6 + rng.range(0.0, 1.2)) * RATE as f32) as usize;
+        let pitch = rng.range(2200.0, 3600.0);
+        let volume = rng.range(0.015, 0.05);
+        for chirp in 0..(2 + (rng.next() * 3.0) as usize) {
+            let len = (0.09 * RATE as f32) as usize;
+            let at = start + chirp * (len + 900);
+            for i in 0..len {
+                let k = i as f32 / len as f32;
+                let hz = pitch * (1.0 + 0.25 * (k * 9.0).sin());
+                let env = (k * std::f32::consts::PI).sin().powi(2);
+                if let Some(s) = out.get_mut(at + i) {
+                    *s += (TAU * hz * i as f32 / RATE as f32).sin() * env * volume;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Soft struck notes, `gap` seconds apart.
+fn notes(pitches: &[f32], gap: f32, decay: f32) -> Vec<f32> {
+    let ring = 4.0 / decay;
+    let len = ((gap * (pitches.len() - 1) as f32 + ring) * RATE as f32) as usize;
+    let mut out = vec![0.0; len];
+    for (n, hz) in pitches.iter().enumerate() {
+        let from = (n as f32 * gap * RATE as f32) as usize;
+        for (i, s) in out.iter_mut().skip(from).enumerate() {
+            let t = i as f32 / RATE as f32;
+            let env = (t * 200.0).min(1.0) * (-t * decay).exp();
+            *s += ((TAU * hz * t).sin() + 0.3 * (TAU * hz * 2.0 * t).sin()) * env * 0.16;
+        }
+    }
+    out
+}
+
+fn setup(mut commands: Commands, mut assets: ResMut<Assets<AudioSource>>) {
+    commands.insert_resource(Sounds {
+        music: assets.add(wav(&music())),
+        nature: assets.add(wav(&nature())),
+        // A pentatonic scale: rapid tapping never sounds wrong.
+        pluck: [523.25, 587.33, 659.25, 783.99, 880.0].map(|hz| assets.add(wav(&notes(&[hz], 0.0, 6.0)))),
+        buy: assets.add(wav(&notes(&[659.25, 987.77], 0.09, 5.0))),
+        milestone: assets.add(wav(&notes(&[523.25, 659.25, 783.99, 1046.5], 0.16, 2.5))),
+        menu: assets.add(wav(&notes(&[392.0], 0.0, 18.0))),
+        next: 0,
+        started: false,
+    });
+}
+
+/// Loudness of one channel after the master volume and the mute switch.
+fn level(game: &Game, settings: &Settings, channel: u8) -> f32 {
+    if game.muted { 0.0 } else { f32::from(settings.master) * f32::from(channel) / 100.0 }
+}
+
+/// Browsers only allow sound after a gesture, so the loops start with the first one.
+fn play(
+    mut commands: Commands,
+    mut sounds: ResMut<Sounds>,
+    mut chimes: MessageReader<Chime>,
+    game: Res<Game>,
+    settings: Res<Settings>,
+    ringing: Query<(), With<Effect>>,
+) {
+    let mut wanted = None;
+    for chime in chimes.read() {
+        // A milestone or a purchase outranks a tap made in the same frame.
+        wanted = wanted.max(Some(*chime));
+    }
+    let Some(chime) = wanted else { return };
+    if !sounds.started {
+        sounds.started = true;
+        for (source, is_music) in [(sounds.music.clone(), true), (sounds.nature.clone(), false)] {
+            // Silent at first; `mix` fades it in.
+            let playback = PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0));
+            commands.spawn((Looping { is_music }, AudioPlayer(source), playback));
+        }
+    }
+    let loud = level(&game, &settings, settings.effects);
+    // Fast tapping must not stack into noise.
+    if loud == 0.0 || (chime == Chime::Tap && ringing.iter().count() >= 5) {
+        return;
+    }
+    let source = match chime {
+        Chime::Menu => sounds.menu.clone(),
+        Chime::Tap => {
+            sounds.next = (sounds.next + 2) % sounds.pluck.len();
+            sounds.pluck[sounds.next].clone()
+        }
+        Chime::Buy => sounds.buy.clone(),
+        Chime::Milestone => sounds.milestone.clone(),
+    };
+    commands.spawn((Effect, AudioPlayer(source), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(loud))));
+}
+
+/// Loops glide to their volume, and soften while the game is paused.
+fn mix(
+    game: Res<Game>,
+    settings: Res<Settings>,
+    menu: Res<Menu>,
+    time: Res<Time<Real>>,
+    mut sinks: Query<(&Looping, &mut AudioSink)>,
+) {
+    let duck = if menu.screen == Screen::Paused { 0.5 } else { 1.0 };
+    for (looping, mut sink) in &mut sinks {
+        let channel = if looping.is_music { settings.music } else { settings.ambient };
+        let wanted = level(&game, &settings, channel) * duck;
+        let now = sink.volume().to_linear();
+        if now != wanted {
+            sink.set_volume(Volume::Linear(glide(now, wanted, time.delta_secs())));
+        }
+    }
+}
+
+fn glide(now: f32, wanted: f32, dt: f32) -> f32 {
+    // Muting is immediate: silence asked for should not linger.
+    if wanted == 0.0 || (wanted - now).abs() < 0.005 {
+        return wanted;
+    }
+    now + (wanted - now) * (dt * 2.5).min(1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loops_are_audible_and_seamless_without_clipping() {
+        for a in [music(), nature()] {
+            let peak = a.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            assert!((0.05..1.0).contains(&peak), "peak {peak}");
+            assert!((a[0] - a[a.len() - 1]).abs() < 0.05);
+        }
+    }
+
+    #[test]
+    fn volume_glides_to_its_target_and_mutes_at_once() {
+        let mut v = 0.0;
+        for _ in 0..200 {
+            let next = glide(v, 0.5, 1.0 / 60.0);
+            assert!(next >= v && next <= 0.5);
+            v = next;
+        }
+        assert_eq!(v, 0.5);
+        assert_eq!(glide(0.5, 0.0, 1.0 / 60.0), 0.0);
+    }
+}
