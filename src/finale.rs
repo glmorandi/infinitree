@@ -13,6 +13,7 @@ use crate::world::spiral;
 const PULL_FROM: f32 = 6.0;
 const PULL_SECS: f32 = 18.0;
 const CREDITS_AT: f32 = 18.0;
+const REPLAY_SECS: f32 = 30.0;
 
 fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
@@ -23,12 +24,16 @@ fn smooth(x: f32) -> f32 {
 pub struct Finale {
     /// Seconds of play since the ending was reached.
     t: Option<f32>,
+    /// Seconds into watching the tree grow again.
+    replay: Option<f32>,
     generation: u32,
 }
 
 impl Finale {
     fn advance(&mut self, dt: f32, ended: bool, still: bool) {
-        if ended {
+        if let Some(r) = self.replay {
+            self.replay = Some(r + dt).filter(|&r| r < REPLAY_SECS);
+        } else if ended {
             // With motion reduced the last frame is shown at once.
             self.t = Some(if still { PULL_FROM + PULL_SECS } else { self.t.map_or(0.0, |t| t + dt) });
         }
@@ -36,16 +41,34 @@ impl Finale {
 
     /// 0..=1, how far the camera has drawn back.
     pub fn pull(&self) -> f32 {
-        self.t.map_or(0.0, |t| smooth((t - PULL_FROM) / PULL_SECS))
+        self.live().map_or(0.0, |t| smooth((t - PULL_FROM) / PULL_SECS))
     }
 
     /// 0..=1, how open a blossom is that starts `delay` seconds in.
     fn bloom(&self, delay: f32) -> f32 {
-        self.t.map_or(0.0, |t| smooth((t - delay) / 2.0))
+        self.live().map_or(0.0, |t| smooth((t - delay) / 2.0))
     }
 
     pub fn credits(&self) -> bool {
-        self.t.is_some_and(|t| t >= CREDITS_AT)
+        self.live().is_some_and(|t| t >= CREDITS_AT)
+    }
+
+    /// The finale's clock, stopped from view while the growth is replayed.
+    fn live(&self) -> Option<f32> {
+        self.t.filter(|_| self.replay.is_none())
+    }
+
+    pub fn watch_again(&mut self) {
+        self.replay = Some(0.0);
+    }
+
+    pub fn skip(&mut self) {
+        self.replay = None;
+    }
+
+    /// Growth 0..=6 to draw instead of the real one, while replaying.
+    pub fn replay_growth(&self) -> Option<f32> {
+        self.replay.map(|r| r / REPLAY_SECS * 6.0)
     }
 }
 
@@ -145,6 +168,19 @@ mod tests {
         assert_eq!((f.bloom(0.0), f.pull(), f.credits()), (1.0, 0.0, false));
         f.advance(PULL_SECS, true, false);
         assert_eq!((f.pull(), f.credits()), (1.0, true));
+    }
+
+    #[test]
+    fn a_replay_grows_from_the_sprout_and_returns_to_the_credits() {
+        let mut f = Finale::default();
+        f.advance(0.0, true, false);
+        f.advance(60.0, true, false);
+        f.watch_again();
+        assert_eq!((f.replay_growth(), f.credits(), f.pull()), (Some(0.0), false, 0.0));
+        f.advance(REPLAY_SECS / 2.0, true, false);
+        assert_eq!(f.replay_growth(), Some(3.0));
+        f.advance(REPLAY_SECS, true, false);
+        assert_eq!((f.replay_growth(), f.credits()), (None, true));
     }
 
     #[test]

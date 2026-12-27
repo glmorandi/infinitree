@@ -6,6 +6,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use crate::Game;
+use crate::economy::HELPERS;
 use crate::settings::{self, Settings};
 use crate::scene::{DISPLAY_HEIGHT, Look, daylight, to_mesh};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
@@ -512,7 +513,9 @@ fn join(game: Res<Game>, look: Res<Look>, time: Res<Time>, mut q: Query<(&mut Jo
         if game.economy.helpers <= joins.helper {
             joins.age = 0.0;
         }
-        let here = game.economy.helpers > joins.helper && !(far && look.shown > 3.1);
+        // A replay shows each helper only from its own stage on.
+        let early = look.shown < (HELPERS[joins.helper].stage - 1) as f32;
+        let here = game.economy.helpers > joins.helper && !early && !(far && look.shown > 3.1);
         visibility.set_if_neq(if here { Visibility::Inherited } else { Visibility::Hidden });
         if here {
             joins.age += time.delta_secs();

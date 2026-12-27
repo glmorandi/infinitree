@@ -556,17 +556,21 @@ fn graphics(
     }
 }
 
-fn ease(mut look: ResMut<Look>, game: Res<Game>, time: Res<Time>, mut generation: Local<u32>) {
+fn ease(mut look: ResMut<Look>, finale: Res<Finale>, game: Res<Game>, time: Res<Time>, mut generation: Local<u32>) {
     if *generation != game.generation {
         *generation = game.generation;
         look.built = None;
         look.shown = 0.0;
         look.cheer = 0.0;
     }
+    look.cheer = (look.cheer - time.delta_secs() / 6.0).max(0.0);
+    if let Some(g) = finale.replay_growth() {
+        look.shown = g;
+        return;
+    }
     let target = game.economy.growth() as f32;
     let k = 1.0 - (-time.delta_secs() * 3.0 / GROW_SECS).exp();
     look.shown += (target - look.shown) * k;
-    look.cheer = (look.cheer - time.delta_secs() / 6.0).max(0.0);
 }
 
 fn rebuild_tree(
@@ -575,10 +579,15 @@ fn rebuild_tree(
     mut meshes: ResMut<Assets<Mesh>>,
     game: Res<Game>,
     settings: Res<Settings>,
+    finale: Res<Finale>,
     root: Single<Entity, With<TreeRoot>>,
 ) {
     // Catch-up and loading jump straight to the latest step.
-    let step = tree::step_of(game.economy.growth());
+    let step = match finale.replay_growth() {
+        // Half the rebuilds, since a replay crosses every step in half a minute.
+        Some(g) => tree::step_of(f64::from(g)) & !1,
+        None => tree::step_of(game.economy.growth()),
+    };
     if look.built == Some(step) {
         return;
     }
