@@ -311,18 +311,18 @@ fn tuft_density(x: f32, z: f32) -> f32 {
 fn ground() -> Mesh {
     const RINGS: u32 = 40;
     const SIDES: u32 = 72;
-    let mut rng = Rng(11);
     let mut d = MeshData::default();
     for ring in 0..=RINGS {
         let r = (ring as f32 / RINGS as f32).powf(1.7) * MEADOW_RADIUS;
         for s in 0..SIDES {
             let a = s as f32 / SIDES as f32 * std::f32::consts::TAU;
-            let wobble = if ring > 20 { rng.range(-0.8, 0.8) } else { 0.0 };
+            // Slow, smooth undulation for the far hills; random jitter read as noise on the horizon.
+            let wobble = if ring > 20 { 0.8 * (3.0 * a).sin() * (5.0 * a + r * 0.07).cos() } else { 0.0 };
             d.positions.push([r * a.cos(), ground_height(r) + wobble, r * a.sin()]);
             d.normals.push([0.0, 1.0, 0.0]);
             let (x, z) = (r * a.cos(), r * a.sin());
             d.colors.push(linear(meadow(x, z)));
-            d.uvs.push([x / 1.7, z / 1.7]);
+            d.uvs.push([x / 10.0, z / 10.0]);
             d.tangents.push([1.0, 0.0, 0.0, -1.0]);
         }
     }
