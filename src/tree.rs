@@ -198,14 +198,14 @@ impl Path {
     }
 }
 
-/// A pointed, slightly folded leaf from `base` along `along`.
+/// A drop-shaped leaf from `base` along `along`: broadest low down, pointed at the tip.
 fn leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, light: Vec3, color: [f32; 4]) {
-    let mid = base + along * size * 0.5;
+    let widest = base + along * size * 0.35;
     let fold = along.cross(across).normalize_or(Vec3::Y) * size * 0.08;
     let a = mesh.vertex(base, light, color);
-    let b = mesh.vertex(mid + across * size * 0.3 + fold, light, color);
+    let b = mesh.vertex(widest + across * size * 0.3 + fold, light, color);
     let c = mesh.vertex(base + along * size, light, color);
-    let d = mesh.vertex(mid - across * size * 0.3 + fold, light, color);
+    let d = mesh.vertex(widest - across * size * 0.3 + fold, light, color);
     mesh.uvs.extend([[0.5, 0.0], [1.0, 0.5], [0.5, 1.0], [0.0, 0.5]]);
     mesh.indices.extend([a, b, c, a, c, d]);
 }
@@ -496,6 +496,44 @@ mod tests {
         assert!(cosmic.star_count > cosmic.leaf_count / 2);
         assert_eq!(cosmic.world_count, 0);
         assert!(generate(SEED, 6.0, Quality::MOBILE).world_count >= 14);
+    }
+
+    /// Crown vertex count, and a hash of every leaf's base point in draw order.
+    fn crown_bases(g: f64) -> (usize, u64) {
+        let t = generate(SEED, g, Quality::DESKTOP);
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut count = 0;
+        for c in &t.clusters {
+            count += c.mesh.positions.len();
+            for p in c.mesh.positions.iter().step_by(4) {
+                for v in p {
+                    hash ^= v.to_bits() as u64;
+                    hash = hash.wrapping_mul(0x100_0000_01b3);
+                }
+            }
+        }
+        (count, hash)
+    }
+
+    /// Golden values from the build before the drop-shaped leaves: same vertex budget, same draws.
+    #[test]
+    fn crown_keeps_its_vertex_budget_and_draw_order() {
+        for (g, vertices, bases) in [(1.5, 3548, 2918427169736213048), (2.5, 24188, 14332050906498813884), (3.5, 50840, 6295275220040125424)] {
+            assert_eq!(crown_bases(g), (vertices, bases), "growth {g}");
+        }
+        assert_eq!(crown_bases(6.0).0, 112808);
+    }
+
+    #[test]
+    fn a_leaf_is_a_drop_with_its_widest_part_low_and_a_tip() {
+        let mut mesh = MeshData::default();
+        leaf(&mut mesh, Vec3::ZERO, Vec3::Y, Vec3::X, 1.0, Vec3::Y, [1.0; 4]);
+        let p: Vec<Vec3> = mesh.positions.iter().map(|p| Vec3::from_array(*p)).collect();
+        assert_eq!(p.len(), 4);
+        assert!(p[2].distance(Vec3::Y) < 1e-6, "tip at base + along * size");
+        for side in [p[1], p[3]] {
+            assert!(side.y > 0.0 && side.y < 0.4, "widest part sits in the lower third, got {}", side.y);
+        }
     }
 
     #[test]
