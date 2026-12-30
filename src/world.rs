@@ -58,10 +58,13 @@ struct Sun;
 const SUN_DISTANCE: f32 = 190.0;
 const SUN_RADIUS: f32 = 6.0;
 /// Camera space, on the lit side and in the open band between the top buttons and the upgrade panels.
-const SUN_IN_VIEW: Vec3 = Vec3::new(75.0, 35.0, -SUN_DISTANCE);
+const SUN_IN_VIEW: Vec3 = Vec3::new(0.0, 35.0, -SUN_DISTANCE);
+/// Horizontal share of the half-width where the sun sits, which is 75 units at aspect 1.6.
+const SUN_NDC_X: f32 = 0.595;
 
-fn sun_in_view(golden: f32) -> Vec3 {
-    SUN_IN_VIEW - Vec3::Y * 12.0 * golden
+fn sun_in_view(golden: f32, aspect: f32) -> Vec3 {
+    let half_width = SUN_NDC_X * SUN_DISTANCE * (PI / 8.0).tan() * aspect;
+    SUN_IN_VIEW + Vec3::X * half_width - Vec3::Y * 12.0 * golden
 }
 
 /// Normalised device coordinates of a world point, for Bevy's default 45 degree vertical field of view.
@@ -213,6 +216,7 @@ fn tint(
     clear: Res<ClearColor>,
     game: Res<Game>,
     settings: Res<Settings>,
+    window: Single<&Window>,
     sun_material: Single<&MeshMaterial3d<StandardMaterial>, With<Sun>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     zenith: Single<&MeshMaterial3d<StandardMaterial>, With<Zenith>>,
@@ -244,7 +248,8 @@ fn tint(
             .mix(&Color::linear_rgb(12.0, 5.0, 1.8), golden)
             .mix(&Color::linear_rgb(2.4, 2.7, 3.4), night);
     }
-    sun.translation = camera.transform_point(sun_in_view(golden));
+    let aspect = window.width() / window.height().max(1.0);
+    sun.translation = camera.transform_point(sun_in_view(golden, aspect));
     if let Some(mut m) = materials.get_mut(&zenith.0) {
         m.base_color = Color::LinearRgba((top.to_linear() * (1.3 - 0.3 * night)).with_alpha(1.0));
     }
@@ -684,21 +689,29 @@ mod tests {
     }
 
     #[test]
-    fn sun_disc_stays_whole_and_clear_of_the_hud_at_the_middle_of_the_sway() {
-        let aspect = 1.6;
+    fn sun_disc_stays_whole_on_any_screen_and_clear_of_the_hud_in_landscape() {
         let radius = SUN_RADIUS / (SUN_DISTANCE * (PI / 8.0).tan());
         let cameras = [
             (Vec3::new(0.0, 0.6, 1.36), Vec3::new(0.0, 0.29, 0.0)),
             (Vec3::new(0.0, 3.8, 16.7), Vec3::new(0.0, 3.1, 0.0)),
             (Vec3::new(0.0, 16.6, 99.0), Vec3::new(0.0, 13.8, 0.0)),
         ];
-        for golden in [0.0, 1.0] {
-            for (eye, target) in cameras {
-                let camera = Transform::from_translation(eye).looking_at(target, Vec3::Y);
-                let centre = sun_ndc(&camera, aspect, camera.transform_point(sun_in_view(golden)));
-                assert!(clear_of_hud(centre, radius), "golden {golden}, eye {eye:?}: disc at {centre:?}");
+        for aspect in [0.46, 1.6] {
+            for golden in [0.0, 1.0] {
+                for (eye, target) in cameras {
+                    let camera = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+                    let centre = sun_ndc(&camera, aspect, camera.transform_point(sun_in_view(golden, aspect)));
+                    assert!(inside_frame(centre, radius, aspect), "aspect {aspect}, golden {golden}, eye {eye:?}: disc at {centre:?}");
+                    if aspect > 1.0 {
+                        assert!(clear_of_hud(centre, radius), "golden {golden}, eye {eye:?}: disc at {centre:?}");
+                    }
+                }
             }
         }
+    }
+
+    fn inside_frame(c: Vec2, r: f32, aspect: f32) -> bool {
+        c.x.abs() + r / aspect < 1.0 && c.y.abs() + r < 1.0
     }
 
     fn clear_of_hud(c: Vec2, r: f32) -> bool {
