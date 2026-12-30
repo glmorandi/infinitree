@@ -12,7 +12,7 @@ use crate::scene::{Look, stage_seen};
 use crate::tree::by_stage;
 use crate::menu::{Menu, MenuSystems, Screen};
 use crate::settings::{ADMIRE, PAUSE, Settings, TAP, key_name};
-use crate::touch::{Gesture, Kind, Reactions, Touches, is_tap};
+use crate::touch::{Gesture, Kind, Reactions, Swing, Touches, is_tap, swing_after};
 use crate::world::Bought;
 use crate::{Game, save};
 
@@ -388,9 +388,12 @@ fn press_tree(press: On<PointerPress>, mut gesture: ResMut<Gesture>) {
     *gesture = Gesture { origin: press.pointer.position, travel: 0.0, down: true };
 }
 
-/// A touch that strays too far is a drag, and does not count as a tap.
-fn drag_tree(dragged: On<PointerDrag>, mut gesture: ResMut<Gesture>) {
+/// Dragging in admire mode turns the camera; in any mode it can stop the touch from counting as a tap.
+fn drag_tree(dragged: On<PointerDrag>, mut gesture: ResMut<Gesture>, mut swing: ResMut<Swing>, admiring: Res<Admiring>, menu: Res<Menu>) {
     gesture.travel = gesture.travel.max(dragged.distance.length());
+    if admiring.0 && menu.playing() {
+        swing.yaw = swing_after(swing.yaw, dragged.delta.x);
+    }
 }
 
 fn lift_tree(_: On<PointerDragEnd>, mut gesture: ResMut<Gesture>) {
