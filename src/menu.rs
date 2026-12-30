@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button, observe};
 
 use crate::audio::Chime;
+use crate::economy::{self, STAGE_NAMES};
 use crate::feel::Pop;
 use crate::settings::{ACTIONS, Device, Field, PAUSE, Settings, key_name};
 use crate::{Game, save};
@@ -59,6 +60,8 @@ pub enum Screen {
     Playing,
     Paused,
     Settings(Tab),
+    /// Debug builds only: pick a stage to start from.
+    Stages,
     /// Asking before the tree is replaced.
     Confirm,
     Farewell,
@@ -99,6 +102,8 @@ enum Action {
     Resume,
     OpenSettings,
     Open(Tab),
+    Stages,
+    Jump(usize),
     Back,
     AskNew,
     StartNew,
@@ -183,7 +188,7 @@ fn keyboard(
     } else if keys.just_pressed(KeyCode::Escape) || pause {
         let out = match menu.screen {
             Screen::Paused => Some(Action::Resume),
-            Screen::Settings(_) | Screen::Confirm => Some(Action::Back),
+            Screen::Settings(_) | Screen::Stages | Screen::Confirm => Some(Action::Back),
             Screen::Farewell => Some(Action::ToTitle),
             Screen::Title | Screen::Playing => None,
         };
@@ -216,6 +221,14 @@ fn act(
             Action::Open(tab) => {
                 menu.go(Screen::Settings(tab));
                 menu.focus = Tab::ALL.iter().position(|&t| t == tab).unwrap_or(0);
+            }
+            Action::Stages => {
+                menu.back = menu.screen;
+                menu.go(Screen::Stages);
+            }
+            Action::Jump(stage) => {
+                game.preview_at(economy::stage_start(stage));
+                menu.go(Screen::Playing);
             }
             Action::Back => {
                 let back = menu.back;
@@ -467,6 +480,9 @@ fn draw(
                         if started {
                             page.button("New tree", Action::AskNew);
                         }
+                        if cfg!(debug_assertions) {
+                            page.button("Jump to stage", Action::Stages);
+                        }
                         page.button("Settings", Action::OpenSettings);
                         page.button("Save and leave", Action::Leave);
                     }
@@ -484,6 +500,14 @@ fn draw(
                         page.button("Main menu", Action::ToTitle);
                     }
                     Screen::Settings(tab) => page.settings(tab, &settings, listening),
+                    Screen::Stages => {
+                        page.title("Jump to a stage", 20.0);
+                        page.note("Progress is not saved in this view.", DIM);
+                        for (i, name) in STAGE_NAMES.iter().enumerate() {
+                            page.button(&format!("{}. {name}", i + 1), Action::Jump(i + 1));
+                        }
+                        page.button("Back", Action::Back);
+                    }
                     Screen::Confirm => {
                         page.title("Plant a new tree?", 20.0);
                         page.note("This tree and its progress will be gone for good.", DIM);
