@@ -9,7 +9,7 @@ use crate::Game;
 use crate::economy::HELPERS;
 use crate::settings::{self, Settings};
 use crate::scene::{DISPLAY_HEIGHT, Look, daylight, stage_seen, to_mesh};
-use crate::touch::{Kind, Touchable};
+use crate::touch::{Kind, Touchable, fit};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
 
 /// Sent after every purchase, to celebrate it around the tree.
@@ -628,6 +628,7 @@ fn burst(
     game: Res<Game>,
     spark: Res<SparkLook>,
     settings: Res<Settings>,
+    sparks: Query<(), With<Spark>>,
     mut rng: Local<u64>,
     mut seen: Local<usize>,
 ) {
@@ -647,7 +648,10 @@ fn burst(
         return;
     }
     let h = by_stage(DISPLAY_HEIGHT, look.shown);
-    for (height, count, life) in rings {
+    let mut alive = sparks.iter().count();
+    for (height, wanted, life) in rings {
+        let count = fit(alive, wanted as usize);
+        alive += count;
         *rng += 1;
         let mut r = Rng(*rng);
         for i in 0..count {
