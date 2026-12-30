@@ -17,7 +17,7 @@
 
 ## Deviations from design
 - Rebuilds run in one frame.
-- Stages 5–6 keep the stage 4 branches; stars replace leaves and worlds are a separate unlit mesh.
+- Stages 5–6 keep the stage 4 branches; leaves stay puffs, and worlds are a separate unlit mesh.
 
 ## History
 - 2026-12-27: implemented.

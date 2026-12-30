@@ -8,7 +8,8 @@ use bevy::prelude::*;
 use crate::Game;
 use crate::economy::HELPERS;
 use crate::settings::{self, Settings};
-use crate::scene::{DISPLAY_HEIGHT, Look, daylight, to_mesh};
+use crate::scene::{DISPLAY_HEIGHT, Look, daylight, stage_seen, to_mesh};
+use crate::touch::{Kind, Touchable, fit};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
 
 /// Sent after every purchase, to celebrate it around the tree.
@@ -39,9 +40,9 @@ enum Motion {
 struct Wing(f32);
 
 #[derive(Component)]
-struct Spark {
-    velocity: Vec3,
-    life: f32,
+pub(crate) struct Spark {
+    pub(crate) velocity: Vec3,
+    pub(crate) life: f32,
 }
 
 /// A leaf on its way down; the number sets where and when.
@@ -54,6 +55,26 @@ struct Zenith;
 #[derive(Component)]
 struct Sun;
 
+const SUN_DISTANCE: f32 = 190.0;
+const SUN_RADIUS: f32 = 6.0;
+/// Camera space, on the lit side and in the open band between the top buttons and the upgrade panels.
+const SUN_IN_VIEW: Vec3 = Vec3::new(0.0, 35.0, -SUN_DISTANCE);
+/// Horizontal share of the half-width where the sun sits, which is 75 units at aspect 1.6.
+const SUN_NDC_X: f32 = 0.595;
+
+fn sun_in_view(golden: f32, aspect: f32) -> Vec3 {
+    let half_width = SUN_NDC_X * SUN_DISTANCE * (PI / 8.0).tan() * aspect;
+    SUN_IN_VIEW + Vec3::X * half_width - Vec3::Y * 12.0 * golden
+}
+
+/// Normalised device coordinates of a world point, for Bevy's default 45 degree vertical field of view.
+#[cfg(test)]
+fn sun_ndc(camera: &Transform, aspect: f32, point: Vec3) -> Vec2 {
+    let p = camera.to_matrix().inverse().transform_point3(point);
+    let tan = (PI / 8.0).tan();
+    Vec2::new(p.x / (-p.z * tan * aspect), p.y / (-p.z * tan))
+}
+
 #[derive(Component)]
 struct Mountain(f32);
 
@@ -62,9 +83,9 @@ struct Mountain(f32);
 struct FarTree;
 
 #[derive(Resource)]
-struct SparkLook {
-    mesh: Handle<Mesh>,
-    material: Handle<StandardMaterial>,
+pub(crate) struct SparkLook {
+    pub(crate) mesh: Handle<Mesh>,
+    pub(crate) material: Handle<StandardMaterial>,
 }
 
 pub struct WorldPlugin;
@@ -127,9 +148,15 @@ fn dome() -> Mesh {
     to_mesh(d)
 }
 
-fn range_of_mountains(radius: f32, height: f32, seed: u64) -> Mesh {
+/// Heights of the ridge's peaks (even) and valleys (odd), as shares of its height.
+/// Valleys sit above 0.5, so the crest stays continuous instead of dropping to the ground.
+fn ridge_peaks(seed: u64) -> Vec<f32> {
     let mut rng = Rng(seed);
-    let peaks: Vec<f32> = (0..40).map(|i| if i % 2 == 0 { rng.range(0.5, 1.0) } else { rng.range(0.25, 0.55) }).collect();
+    (0..40).map(|i| if i % 2 == 0 { rng.range(0.5, 1.0) } else { rng.range(0.5, 0.65) }).collect()
+}
+
+fn range_of_mountains(radius: f32, height: f32, seed: u64) -> Mesh {
+    let peaks = ridge_peaks(seed);
     to_mesh(ribbon(384, |t| {
         let x = t * peaks.len() as f32;
         let i = x as usize % peaks.len();
@@ -148,13 +175,22 @@ fn sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: 
     commands.spawn((Zenith, Mesh3d(meshes.add(dome())), MeshMaterial3d(zenith), Transform::default(), NotShadowCaster));
 
     let sun = materials.add(unlit(Color::linear_rgb(9.0, 6.5, 3.5)));
-    commands.spawn((
-        Sun,
-        Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(3).unwrap())),
-        MeshMaterial3d(sun),
-        Transform::from_xyz(48.0, 58.0, -190.0).with_scale(Vec3::splat(6.0)),
-        NotShadowCaster,
-    ));
+    // Behind the disc and scaled with it, so the halo fades out with the sun.
+    let halo = materials.add(StandardMaterial { alpha_mode: AlphaMode::Blend, ..unlit(Color::linear_rgba(1.0, 0.8, 0.5, 0.07)) });
+    commands
+        .spawn((
+            Sun,
+            Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(3).unwrap())),
+            MeshMaterial3d(sun),
+            Transform::from_xyz(48.0, 58.0, -190.0).with_scale(Vec3::splat(6.0)),
+            NotShadowCaster,
+        ))
+        .with_child((
+            Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap())),
+            MeshMaterial3d(halo),
+            Transform::from_xyz(0.0, 0.0, -3.0).with_scale(Vec3::splat(1.7)),
+            NotShadowCaster,
+        ));
 
     // Two ridges; the farther one fades more into the sky.
     for (radius, height, haze, seed) in [(96.0, 15.0, 0.45, 31), (125.0, 28.0, 0.72, 32)] {
@@ -178,13 +214,15 @@ fn sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: 
 fn tint(
     look: Res<Look>,
     clear: Res<ClearColor>,
-    time: Res<Time>,
+    game: Res<Game>,
     settings: Res<Settings>,
+    window: Single<&Window>,
     sun_material: Single<&MeshMaterial3d<StandardMaterial>, With<Sun>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     zenith: Single<&MeshMaterial3d<StandardMaterial>, With<Zenith>>,
-    mut sun: Single<&mut Transform, (With<Sun>, Without<Mountain>)>,
-    mut mountains: Query<(&Mountain, &MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility)>,
+    camera: Single<&Transform, (With<Camera3d>, Without<Sun>)>,
+    mut sun: Single<&mut Transform, (With<Sun>, Without<Mountain>, Without<Camera3d>)>,
+    mut mountains: Query<(&Mountain, &MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility), (Without<Sun>, Without<Camera3d>)>,
     mut last: Local<Option<(Color, f32)>>,
 ) {
     let g = look.shown;
@@ -202,7 +240,7 @@ fn tint(
         by_stage([0.52, 0.47, 0.42, 0.36, 0.28, 0.02, 0.01], g),
         by_stage([0.82, 0.82, 0.76, 0.70, 0.66, 0.10, 0.08], g),
     );
-    let (golden, night) = daylight(if settings.day_cycle { time.elapsed_secs() } else { 0.0 }, g);
+    let (golden, night) = daylight(if settings.day_cycle { game.played as f32 } else { 0.0 }, g);
     let top = top.mix(&Color::srgb(0.38, 0.36, 0.66), golden * 0.7).mix(&Color::srgb(0.03, 0.05, 0.16), night);
     // By night the sun gives way to a pale moon.
     if let Some(mut m) = materials.get_mut(&sun_material.0) {
@@ -210,11 +248,12 @@ fn tint(
             .mix(&Color::linear_rgb(12.0, 5.0, 1.8), golden)
             .mix(&Color::linear_rgb(2.4, 2.7, 3.4), night);
     }
-    sun.translation.y = 58.0 - 30.0 * golden;
+    let aspect = window.width() / window.height().max(1.0);
+    sun.translation = camera.transform_point(sun_in_view(golden, aspect));
     if let Some(mut m) = materials.get_mut(&zenith.0) {
         m.base_color = Color::LinearRgba((top.to_linear() * (1.3 - 0.3 * night)).with_alpha(1.0));
     }
-    sun.scale = Vec3::splat(6.0 * (1.0 - ((g - 3.8) / 0.8).clamp(0.0, 1.0)).max(0.001));
+    sun.scale = Vec3::splat(SUN_RADIUS * (1.0 - ((g - 3.8) / 0.8).clamp(0.0, 1.0)).max(0.001));
     let gone = ((g - 3.0) / 0.5).clamp(0.0, 1.0);
     for (mountain, material, mut t, mut visibility) in &mut mountains {
         if let Some(mut m) = materials.get_mut(&material.0) {
@@ -283,6 +322,7 @@ fn helpers(
             size: 0.055,
         };
         let body = joins(&mut commands, 0, motion);
+        commands.entity(body).insert(Touchable::on(Kind::Butterflies, 1.0));
         winged(&mut commands, body, &wing, &colours[i % 3], 14.0);
     }
 
@@ -298,18 +338,19 @@ fn helpers(
             size: 0.032,
         };
         let body = joins(&mut commands, 1, motion);
+        commands.entity(body).insert(Touchable::on(Kind::Birds, 1.0));
         winged(&mut commands, body, &wing, &feathers, 6.0);
     }
 
     // 2: mushroom ring
     let cap = materials.add(StandardMaterial {
         base_color: Color::srgb_u8(214, 86, 70),
-        emissive: LinearRgba::rgb(0.5, 0.12, 0.08),
         perceptual_roughness: 0.6,
         ..default()
     });
     let stem = materials.add(StandardMaterial { base_color: Color::srgb_u8(238, 228, 205), ..default() });
     let ring = joins(&mut commands, 2, Motion::Rooted);
+    commands.entity(ring).insert(Touchable::on(Kind::Mushrooms, 0.35));
     let stalk = meshes.add(Cylinder::new(0.3, 1.0));
     for i in 0..22 {
         let a = i as f32 / 22.0 * TAU + rng.range(-0.08, 0.08);
@@ -332,6 +373,7 @@ fn helpers(
     let pond = joins(&mut commands, 3, Motion::Rooted);
     let disc = meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(40));
     let centre = Vec3::new(0.3, 0.0, 0.24);
+    commands.entity(pond).insert(Touchable { kind: Kind::Pond, at: centre, reach: 0.25 });
     commands.spawn((Mesh3d(disc.clone()), MeshMaterial3d(water), Transform::from_translation(centre + Vec3::Y * 0.002).with_scale(Vec3::new(0.2, 0.004, 0.16)), ChildOf(pond)));
     for _ in 0..9 {
         let off = Vec3::new(rng.range(-0.13, 0.13), 0.007, rng.range(-0.1, 0.1));
@@ -382,6 +424,7 @@ fn helpers(
     for i in 0..3 {
         let motion = Motion::Glide { z: -40.0 - i as f32 * 14.0, height: 0.55 + i as f32 * 0.28, speed: 0.011 + i as f32 * 0.003, phase: i as f32 * 0.31 };
         let whale = joins(&mut commands, 5, motion);
+        commands.entity(whale).insert(Touchable::on(Kind::Whales, 4.0));
         commands.spawn((Mesh3d(ball.clone()), MeshMaterial3d(belly.clone()), Transform::from_xyz(0.6, -0.55, 0.0).with_scale(Vec3::new(4.0, 1.25, 1.65)), NotShadowCaster, ChildOf(whale)));
         for z in [1.55, -1.55] {
             commands.spawn((Mesh3d(ball.clone()), MeshMaterial3d(eye.clone()), Transform::from_xyz(3.1, 0.15, z).with_scale(Vec3::splat(0.24)), NotShadowCaster, ChildOf(whale)));
@@ -423,6 +466,7 @@ fn helpers(
     for i in 0..7 {
         let motion = Motion::Orbit { radius: 0.62 + i as f32 * 0.07, height: 0.55 + rng.range(0.0, 0.55), speed: 0.09 + rng.range(0.0, 0.08), phase: i as f32 * 0.9, size: rng.range(0.018, 0.04) };
         let moon = joins(&mut commands, 8, motion);
+        commands.entity(moon).insert(Touchable::on(Kind::Moons, 1.0));
         commands.spawn((Mesh3d(ball.clone()), MeshMaterial3d(moon_colours[i % 3].clone()), NotShadowCaster, ChildOf(moon)));
     }
 
@@ -479,9 +523,9 @@ pub fn spiral(rng: &mut Rng, dots: usize, radius: f32, rim: Vec3) -> Mesh {
 
 fn leaves(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, game: Res<Game>) {
     let mesh = meshes.add(wing_mesh(1.0, 0.45, 0.45));
-    let colours = [[214, 164, 62], [186, 190, 74], [212, 122, 54]]
+    let colours = [[108, 148, 46], [148, 176, 52], [82, 124, 48]]
         .map(|[r, g, b]| materials.add(StandardMaterial { base_color: Color::srgb_u8(r, g, b), cull_mode: None, perceptual_roughness: 0.9, ..default() }));
-    let count = if game.mobile { 10 } else { 24 };
+    let count = if game.mobile { 6 } else { 12 };
     for i in 0..count {
         commands.spawn((
             Falling(i as f32 / count as f32),
@@ -583,10 +627,11 @@ fn burst(
     game: Res<Game>,
     spark: Res<SparkLook>,
     settings: Res<Settings>,
+    sparks: Query<(), With<Spark>>,
     mut rng: Local<u64>,
     mut seen: Local<usize>,
 ) {
-    let stage = game.economy.stage() + usize::from(game.economy.ended());
+    let stage = stage_seen(look.back, &game.economy);
     // The first frame only remembers where a loaded game already is.
     let advanced = *seen != 0 && stage > *seen;
     *seen = stage;
@@ -602,7 +647,10 @@ fn burst(
         return;
     }
     let h = by_stage(DISPLAY_HEIGHT, look.shown);
-    for (height, count, life) in rings {
+    let mut alive = sparks.iter().count();
+    for (height, wanted, life) in rings {
+        let count = fit(alive, wanted as usize);
+        alive += count;
         *rng += 1;
         let mut r = Rng(*rng);
         for i in 0..count {
@@ -638,5 +686,54 @@ mod tests {
     #[test]
     fn every_rainbow_colour_is_a_number() {
         assert!(rainbow_bands().colors.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn sun_disc_stays_whole_on_any_screen_and_clear_of_the_hud_in_landscape() {
+        let radius = SUN_RADIUS / (SUN_DISTANCE * (PI / 8.0).tan());
+        let cameras = [
+            (Vec3::new(0.0, 0.6, 1.36), Vec3::new(0.0, 0.29, 0.0)),
+            (Vec3::new(0.0, 3.8, 16.7), Vec3::new(0.0, 3.1, 0.0)),
+            (Vec3::new(0.0, 16.6, 99.0), Vec3::new(0.0, 13.8, 0.0)),
+        ];
+        for aspect in [0.46, 1.6] {
+            for golden in [0.0, 1.0] {
+                for (eye, target) in cameras {
+                    let camera = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+                    let centre = sun_ndc(&camera, aspect, camera.transform_point(sun_in_view(golden, aspect)));
+                    assert!(inside_frame(centre, radius, aspect), "aspect {aspect}, golden {golden}, eye {eye:?}: disc at {centre:?}");
+                    if aspect > 1.0 {
+                        assert!(clear_of_hud(centre, radius), "golden {golden}, eye {eye:?}: disc at {centre:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn inside_frame(c: Vec2, r: f32, aspect: f32) -> bool {
+        c.x.abs() + r / aspect < 1.0 && c.y.abs() + r < 1.0
+    }
+
+    fn clear_of_hud(c: Vec2, r: f32) -> bool {
+        let inside = c.x.abs() + r < 1.0 && c.y.abs() + r < 1.0;
+        let above_or_left_of_buttons = c.y + r < 0.78 || c.x + r < 0.29;
+        let above_or_left_of_panels = c.y - r > 0.05 || c.x + r < 0.47;
+        inside && c.x > 0.0 && above_or_left_of_buttons && above_or_left_of_panels
+    }
+
+    #[test]
+    fn ridge_valleys_stay_above_the_floor() {
+        for seed in [31, 32, 1, 999] {
+            let peaks = ridge_peaks(seed);
+            assert!(peaks.iter().skip(1).step_by(2).all(|&v| (0.5..=0.65).contains(&v)), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn ridge_peaks_keep_their_range() {
+        for seed in [31, 32, 1, 999] {
+            let peaks = ridge_peaks(seed);
+            assert!(peaks.iter().step_by(2).all(|&v| (0.5..=1.0).contains(&v)), "seed {seed}");
+        }
     }
 }

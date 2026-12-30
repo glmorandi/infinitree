@@ -23,7 +23,7 @@ All [ASSUMPTION].
 | 2 | 8 | 0.8 | 2 | Young tree |
 | 3 | 80 | 12 | 3 | Ancient giant |
 | 4 | 2,000 | 250 | 3 | Above the clouds |
-| 5 | planetary | — | 3 | Stars as leaves |
+| 5 | planetary | — | 3 | Puff leaves in the crown |
 | 6 | beyond the universe | — | 3 | Worlds on the branches |
 
 Heights beyond stage 3 are what the player should perceive; scale is faked with camera and scenery, not huge coordinates.

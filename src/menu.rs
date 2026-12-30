@@ -6,18 +6,12 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button, observe};
 
 use crate::audio::Chime;
+use crate::economy::{self, STAGE_NAMES};
 use crate::feel::Pop;
+use crate::hud::stage_line;
 use crate::settings::{ACTIONS, Device, Field, PAUSE, Settings, key_name};
-use crate::{Game, save};
-
-const VEIL: Color = Color::srgba(0.02, 0.04, 0.07, 0.34);
-const CARD: Color = Color::srgba(0.03, 0.06, 0.09, 0.82);
-const ITEM: Color = Color::srgba(1.0, 1.0, 1.0, 0.07);
-const ITEM_FOCUS: Color = Color::srgba(1.0, 1.0, 1.0, 0.22);
-const ITEM_ON: Color = Color::srgba(0.76, 0.87, 0.72, 0.20);
-const TEXT: Color = Color::srgb(0.97, 0.96, 0.93);
-const DIM: Color = Color::srgb(0.80, 0.83, 0.83);
-const SAGE: Color = Color::srgb(0.76, 0.87, 0.72);
+use crate::theme::{self, BODY, CAPTION, EMBER, INK, INK_SOFT, LABEL, LEAF, PAPER, PAPER_DEEP, TITLE, VEIL};
+use crate::{Game, save, shrink};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -59,8 +53,12 @@ pub enum Screen {
     Playing,
     Paused,
     Settings(Tab),
+    /// Pick a stage to start from; nothing is saved.
+    Stages,
     /// Asking before the tree is replaced.
     Confirm,
+    /// Asking before the settings return to their defaults; remembers the tab to come back to.
+    ConfirmDefaults(Tab),
     Farewell,
 }
 
@@ -99,15 +97,30 @@ enum Action {
     Resume,
     OpenSettings,
     Open(Tab),
+    Stages,
+    Jump(usize),
     Back,
     AskNew,
     StartNew,
+    AskDefaults(Tab),
+    RestoreDefaults(Tab),
     ToTitle,
     Leave,
     Step(Field, i8),
     Rebind(usize),
-    Defaults,
     Fullscreen,
+}
+
+impl Action {
+    /// The one thing a screen invites the player to do.
+    fn primary(self) -> bool {
+        matches!(self, Action::Play | Action::Resume)
+    }
+
+    /// A choice that throws progress or settings away.
+    fn danger(self) -> bool {
+        matches!(self, Action::AskNew | Action::StartNew | Action::AskDefaults(_) | Action::RestoreDefaults(_))
+    }
 }
 
 #[derive(Component)]
@@ -183,7 +196,8 @@ fn keyboard(
     } else if keys.just_pressed(KeyCode::Escape) || pause {
         let out = match menu.screen {
             Screen::Paused => Some(Action::Resume),
-            Screen::Settings(_) | Screen::Confirm => Some(Action::Back),
+            Screen::Settings(_) | Screen::Stages | Screen::Confirm => Some(Action::Back),
+            Screen::ConfirmDefaults(tab) => Some(Action::Open(tab)),
             Screen::Farewell => Some(Action::ToTitle),
             Screen::Title | Screen::Playing => None,
         };
@@ -217,6 +231,14 @@ fn act(
                 menu.go(Screen::Settings(tab));
                 menu.focus = Tab::ALL.iter().position(|&t| t == tab).unwrap_or(0);
             }
+            Action::Stages => {
+                menu.back = menu.screen;
+                menu.go(Screen::Stages);
+            }
+            Action::Jump(stage) => {
+                game.preview_at(economy::stage_start(stage));
+                menu.go(Screen::Playing);
+            }
             Action::Back => {
                 let back = menu.back;
                 menu.go(back);
@@ -229,6 +251,11 @@ fn act(
                 game.restart();
                 save::store(&game);
                 menu.go(Screen::Playing);
+            }
+            Action::AskDefaults(tab) => menu.go(Screen::ConfirmDefaults(tab)),
+            Action::RestoreDefaults(tab) => {
+                *settings = Settings::new(*device);
+                menu.go(Screen::Settings(tab));
             }
             Action::ToTitle => {
                 save::store(&game);
@@ -249,10 +276,6 @@ fn act(
             }
             Action::Rebind(i) => {
                 menu.listening = Some(i);
-                menu.dirty = true;
-            }
-            Action::Defaults => {
-                *settings = Settings::new(*device);
                 menu.dirty = true;
             }
             Action::Fullscreen => toggle_fullscreen(&mut windows),
@@ -294,45 +317,35 @@ fn can_fullscreen() -> bool {
 }
 
 fn words(words: impl Into<String>, size: f32, color: Color) -> impl Bundle {
-    (
-        Text::new(words.into()),
-        TextFont { font_size: FontSize::Px(size), ..default() },
-        TextColor(color),
-        TextLayout::justify(Justify::Center),
-        Pickable::IGNORE,
-    )
+    (Text::new(words.into()), theme::text(size, color), TextLayout::justify(Justify::Center))
 }
 
 /// Builds the buttons of one screen, numbering them for the keyboard.
 struct Page<'a, 'w> {
     card: &'a mut ChildSpawnerCommands<'w>,
     next: usize,
+    /// Node height of a button, grown on phones so a finger can hit it.
+    target: f32,
+    serif: Handle<Font>,
 }
 
-fn button<'a>(
-    parent: &'a mut ChildSpawnerCommands,
-    next: &mut usize,
-    label: impl Into<String>,
-    action: Action,
-    min_width: f32,
-) -> EntityCommands<'a> {
+fn button<'a>(parent: &'a mut ChildSpawnerCommands, next: &mut usize, label: impl Into<String>, action: Action, min_width: f32, height: f32, font: Handle<Font>) -> EntityCommands<'a> {
     let order = *next;
     *next += 1;
+    let ink = if action.primary() {
+        PAPER
+    } else if action.danger() {
+        EMBER
+    } else {
+        INK
+    };
     let mut spawned = parent.spawn((
         Item(order, action),
-        Node {
-            min_width: px(min_width),
-            min_height: px(40),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            padding: UiRect::axes(px(12), px(6)),
-            border_radius: BorderRadius::all(px(14)),
-            ..default()
-        },
+        theme::button_frame(height, min_width),
         Button,
         Hovered::default(),
-        BackgroundColor(ITEM),
-        children![words(label, 14.0, TEXT)],
+        BackgroundColor(Color::NONE),
+        children![(Text::new(label), theme::face(font, BODY, ink), TextLayout::justify(Justify::Center))],
     ));
     spawned.insert(observe(move |_: On<Activate>, mut menu: ResMut<Menu>| menu.pending.push(action)));
     spawned
@@ -340,15 +353,21 @@ fn button<'a>(
 
 impl Page<'_, '_> {
     fn title(&mut self, text: &str, size: f32) {
-        self.card.spawn(words(text, size, TEXT));
+        self.card.spawn((
+            Text::new(text),
+            TextFont { font: self.serif.clone().into(), font_size: FontSize::Px(size), ..default() },
+            TextColor(INK),
+            TextLayout::justify(Justify::Center),
+            Pickable::IGNORE,
+        ));
     }
 
     fn note(&mut self, text: impl Into<String>, color: Color) {
-        self.card.spawn(words(text, 13.0, color));
+        self.card.spawn(words(text, LABEL, color));
     }
 
     fn button(&mut self, label: &str, action: Action) {
-        button(self.card, &mut self.next, label, action, 220.0);
+        button(self.card, &mut self.next, label, action, 220.0, self.target, self.serif.clone());
     }
 
     fn row(&mut self, label: &str, fill: impl FnOnce(&mut ChildSpawnerCommands, &mut usize)) {
@@ -356,19 +375,21 @@ impl Page<'_, '_> {
         self.card
             .spawn(Node { width: px(310), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, column_gap: px(8), ..default() })
             .with_children(|row| {
-                row.spawn(words(label, 13.0, DIM));
+                row.spawn(words(label, LABEL, INK_SOFT));
                 row.spawn(Node { column_gap: px(4), align_items: AlignItems::Center, ..default() })
                     .with_children(|controls| fill(controls, next));
             });
     }
 
     fn settings(&mut self, tab: Tab, settings: &Settings, listening: Option<usize>) {
+        let target = self.target;
+        let serif = self.serif.clone();
         let next = &mut self.next;
         self.card
             .spawn(Node { width: px(330), flex_wrap: FlexWrap::Wrap, justify_content: JustifyContent::Center, column_gap: px(4), row_gap: px(4), ..default() })
             .with_children(|tabs| {
                 for t in Tab::ALL {
-                    let mut spawned = button(tabs, next, t.name(), Action::Open(t), 0.0);
+                    let mut spawned = button(tabs, next, t.name(), Action::Open(t), 0.0, target, serif.clone());
                     if t == tab {
                         spawned.insert(Selected);
                     }
@@ -376,28 +397,31 @@ impl Page<'_, '_> {
             });
         for &field in tab.fields() {
             self.row(field.label(), |controls, next| {
-                button(controls, next, "<", Action::Step(field, -1), 40.0);
+                button(controls, next, "<", Action::Step(field, -1), 40.0, target, serif.clone());
                 controls.spawn((
                     Node { width: px(96), justify_content: JustifyContent::Center, ..default() },
-                    children![words(settings.value(field), 13.0, TEXT)],
+                    children![words(settings.value(field), LABEL, INK)],
                 ));
-                button(controls, next, ">", Action::Step(field, 1), 40.0);
+                button(controls, next, ">", Action::Step(field, 1), 40.0, target, serif.clone());
             });
         }
         if tab == Tab::Controls {
             for (i, name) in ACTIONS.iter().enumerate() {
                 self.row(name, |controls, next| {
                     let key = if listening == Some(i) { "Press a key" } else { key_name(settings.keys[i]) };
-                    button(controls, next, key, Action::Rebind(i), 100.0);
+                    button(controls, next, key, Action::Rebind(i), 100.0, target, serif.clone());
                 });
             }
-            self.note("Click or tap the scene to nurture the tree.\nMenus: arrows or Tab, Enter, Esc.", DIM);
+            self.note("Click or tap the scene to nurture the tree.\nMenus: arrows or Tab, Enter, Esc.", INK_SOFT);
         }
         if tab == Tab::Graphics && can_fullscreen() {
             self.button("Toggle fullscreen", Action::Fullscreen);
         }
-        self.button("Restore defaults", Action::Defaults);
-        self.button("Back", Action::Back);
+        let next = &mut self.next;
+        self.card.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(16), ..default() }).with_children(|footer| {
+            button(footer, next, "Restore defaults", Action::AskDefaults(tab), 0.0, target, serif.clone());
+            button(footer, next, "Back", Action::Back, 0.0, target, serif.clone());
+        });
     }
 }
 
@@ -406,6 +430,9 @@ fn draw(
     mut menu: ResMut<Menu>,
     settings: Res<Settings>,
     game: Res<Game>,
+    scale: Res<UiScale>,
+    device: Res<Device>,
+    serif: Res<theme::Serif>,
     old: Query<Entity, With<MenuRoot>>,
     mut shown: Local<Option<Screen>>,
 ) {
@@ -423,6 +450,7 @@ fn draw(
     if screen == Screen::Playing {
         return;
     }
+    let target = theme::target(40.0, scale.0, shrink(&settings), device.mobile);
     let listening = menu.listening;
     let started = game.economy.lifetime > 0.0;
     commands
@@ -445,38 +473,45 @@ fn draw(
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     row_gap: px(8),
-                    padding: UiRect::all(px(18)),
-                    border_radius: BorderRadius::all(px(24)),
+                    padding: UiRect::all(px(22)),
+                    border_radius: BorderRadius::all(px(4)),
                     ..default()
                 },
-                BackgroundColor(CARD),
+                BackgroundColor(PAPER),
             ));
             if fresh {
                 card.insert(Pop::default());
             }
             card.with_children(|card| {
-                let mut page = Page { card, next: 0 };
+                let mut page = Page { card, next: 0, target, serif: serif.0.clone() };
                 match screen {
                     Screen::Title => {
-                        page.title("Infinitree", 32.0);
-                        page.note("From a single leaf to infinity.", SAGE);
+                        page.title("Infinitree", TITLE);
+                        page.note("From a single leaf to infinity.", LEAF);
                         if let Some(notice) = game.notice {
-                            page.note(notice, DIM);
+                            page.note(notice, INK_SOFT);
+                        }
+                        if started {
+                            page.note(stage_line(&game.economy), INK_SOFT);
                         }
                         page.button(if started { "Continue" } else { "Begin" }, Action::Play);
                         if started {
+                            page.note("Another tree can be planted any time.", LEAF);
                             page.button("New tree", Action::AskNew);
                         }
+                        page.button("Jump to stage", Action::Stages);
                         page.button("Settings", Action::OpenSettings);
                         page.button("Save and leave", Action::Leave);
                     }
                     Screen::Paused => {
-                        page.title("Paused", 22.0);
+                        page.title("Paused", TITLE);
                         // Pausing saves, so closing the tab here loses nothing.
-                        if save::store(&game) {
-                            page.note("Your tree is saved.", SAGE);
+                        if game.preview {
+                            page.note("This view is not saved.", INK_SOFT);
+                        } else if save::store(&game) {
+                            page.note("Your tree is saved.", LEAF);
                         } else {
-                            page.note("This browser is not keeping your progress.", DIM);
+                            page.note("This browser is not keeping your progress.", INK_SOFT);
                         }
                         page.button("Resume", Action::Resume);
                         page.button("Settings", Action::OpenSettings);
@@ -484,20 +519,46 @@ fn draw(
                         page.button("Main menu", Action::ToTitle);
                     }
                     Screen::Settings(tab) => page.settings(tab, &settings, listening),
+                    Screen::Stages => {
+                        page.title("Jump to a stage", TITLE);
+                        page.note("Progress is not saved in this view.", INK_SOFT);
+                        for (i, name) in STAGE_NAMES.iter().enumerate() {
+                            page.button(&format!("{}. {name}", i + 1), Action::Jump(i + 1));
+                        }
+                        page.button("Back", Action::Back);
+                    }
                     Screen::Confirm => {
-                        page.title("Plant a new tree?", 20.0);
-                        page.note("This tree and its progress will be gone for good.", DIM);
+                        page.title("Plant a new tree?", TITLE);
+                        page.note("This tree and its progress will be gone for good.", INK_SOFT);
                         page.button("Keep my tree", Action::Back);
                         page.button("Plant a new one", Action::StartNew);
                     }
+                    Screen::ConfirmDefaults(tab) => {
+                        page.title("Restore default settings?", TITLE);
+                        page.note("Key bindings, volumes and graphics go back to their starting values.", INK_SOFT);
+                        page.button("Keep my settings", Action::Open(tab));
+                        page.button("Restore defaults", Action::RestoreDefaults(tab));
+                    }
                     Screen::Farewell => {
-                        page.title("Your tree is saved", 20.0);
-                        page.note("It is safe to close this tab.", DIM);
+                        if game.preview {
+                            page.title("This view was not saved", TITLE);
+                            page.note("Your saved tree is as you left it.", INK_SOFT);
+                        } else {
+                            page.title("Your tree is saved", TITLE);
+                            page.note("It is safe to close this tab.", INK_SOFT);
+                        }
                         page.button("Back", Action::ToTitle);
                     }
                     Screen::Playing => {}
                 }
             });
+            if screen == Screen::Title {
+                root.spawn((
+                    Node { position_type: PositionType::Absolute, left: px(16), bottom: px(12), ..default() },
+                    Text::new(concat!("v", env!("CARGO_PKG_VERSION"))),
+                    theme::text(CAPTION, INK_SOFT),
+                ));
+            }
         });
 }
 
@@ -523,7 +584,7 @@ fn place(menu: Res<Menu>, window: Single<&Window>, mut roots: Query<&mut Node, W
 fn highlight(
     mut menu: ResMut<Menu>,
     mut moved: MessageReader<CursorMoved>,
-    mut items: Query<(&Item, &Hovered, Has<Selected>, &mut BackgroundColor)>,
+    mut items: Query<(&Item, &Hovered, Has<Selected>, &mut BackgroundColor, &mut Outline, &mut BorderColor)>,
 ) {
     // Mouse and keyboard share one highlight.
     if moved.read().count() > 0
@@ -532,12 +593,24 @@ fn highlight(
     {
         menu.focus = item.0;
     }
-    for (item, hovered, selected, mut color) in &mut items {
-        let fill = match (item.0 == menu.focus || hovered.get(), selected) {
-            (true, _) => ITEM_FOCUS,
-            (false, true) => ITEM_ON,
-            (false, false) => ITEM,
+    for (item, hovered, selected, mut fill, mut ring, mut rule) in &mut items {
+        let focused = item.0 == menu.focus;
+        let lit = focused || hovered.get();
+        let wanted_fill = if item.1.primary() {
+            LEAF
+        } else if lit {
+            PAPER_DEEP
+        } else {
+            Color::NONE
         };
-        color.set_if_neq(BackgroundColor(fill));
+        fill.set_if_neq(BackgroundColor(wanted_fill));
+        let ring_color = if focused { INK } else { Color::NONE };
+        if ring.color != ring_color {
+            ring.color = ring_color;
+        }
+        let underline = if selected { LEAF } else { theme::RULE };
+        if rule.bottom != underline {
+            rule.bottom = underline;
+        }
     }
 }

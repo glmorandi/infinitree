@@ -17,9 +17,9 @@ const fn src(name: &'static str, stage: usize, output: f64, base_cost: f64) -> S
 pub const UPGRADES: [Source; 6] = [
     Source { name: "Watering can", stage: 1, output: 1.0, base_cost: 12.0, growth: 1.3, max: 30 },
     src("Morning dew", 1, 2.0, 300.0),
-    src("Mycelium", 3, 12.0, 1_080.0),
-    src("Gentle rain", 4, 72.0, 19_440.0),
-    src("Starlight", 5, 432.0, 349_920.0),
+    src("Mycelium", 3, 12.0, 2_160.0),
+    src("Gentle rain", 4, 72.0, 38_880.0),
+    src("Starlight", 5, 432.0, 699_840.0),
     src("Echoes of worlds", 6, 2_592.0, 6_298_560.0),
 ];
 
@@ -60,9 +60,23 @@ pub const STAGE_NAMES: [&str; 6] = [
     "Cosmic Growth",
     "Infinitree",
 ];
+/// Lifetime Essence where `stage` (1..=6) begins.
+pub fn stage_start(stage: usize) -> f64 {
+    if stage <= 1 { 0.0 } else { THRESHOLDS[stage - 2] }
+}
+
+/// Decisão (ticket 09): renda base pequena até a primeira fonte; o preço da primeira fonte (300) não muda.
+const IDLE_RATE: f64 = 0.5;
 const PASSIVE_PER_CLICK: f64 = 0.05;
 pub const AWAY_CAP_SECS: f64 = 30.0 * 60.0;
 pub const CLICKS_PER_SEC_CAP: u32 = 10;
+/// Levels at which a source gains another visible piece in the world.
+pub const PRESENCE_LEVELS: [u32; 4] = [1, 10, 25, 60];
+/// Sprinkles of the watering can fall at lifetime marks: the first at stage 3, then each 1.25 times more Essence.
+/// Spaced in Essence, so they keep their pace in the late stages where levels seldom change.
+pub const SPRINKLES: usize = 46;
+const SPRINKLE_FROM: f64 = 640e3;
+const SPRINKLE_RATIO: f64 = 1.25;
 
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct Economy {
@@ -75,7 +89,8 @@ pub struct Economy {
 
 impl Economy {
     pub fn rate(&self) -> f64 {
-        let base: f64 = (1..6).map(|i| self.levels[i] as f64 * UPGRADES[i].output).sum();
+        let sources: f64 = (1..6).map(|i| self.levels[i] as f64 * UPGRADES[i].output).sum();
+        let base = if sources > 0.0 { sources } else { IDLE_RATE };
         base * self.joined().map(|h| h.passive).product::<f64>()
     }
 
@@ -102,6 +117,14 @@ impl Economy {
             }
             _ => false,
         }
+    }
+
+    pub fn sprinkles(&self) -> usize {
+        if self.lifetime < SPRINKLE_FROM {
+            return 0;
+        }
+        let marks = (self.lifetime / SPRINKLE_FROM).ln() / SPRINKLE_RATIO.ln();
+        (marks.floor() as usize + 1).min(SPRINKLES)
     }
 
     /// 1..=6
@@ -178,7 +201,7 @@ pub fn format(n: f64) -> String {
         n /= 1000.0;
         u += 1;
     }
-    let decimals = if u == 0 || n >= 99.95 { 0 } else if n >= 9.995 { 1 } else { 2 };
+    let decimals = if n >= 99.95 || (u == 0 && n >= 0.95) { 0 } else if u == 0 || n >= 9.995 { 1 } else { 2 };
     format!("{n:.decimals$}{}", UNITS[u])
 }
 
@@ -211,6 +234,14 @@ mod tests {
             assert!((at(*t) - (i + 1) as f64).abs() < 1e-3);
             assert!(at(t * 0.999) <= at(*t));
         }
+    }
+
+    #[test]
+    fn each_stage_starts_at_its_own_lifetime() {
+        for stage in 1..=6 {
+            assert_eq!(Economy { lifetime: stage_start(stage), ..Default::default() }.stage(), stage);
+        }
+        assert_eq!(stage_start(1), 0.0);
     }
 
     #[test]
@@ -252,19 +283,46 @@ mod tests {
         o
     }
 
+    #[derive(Debug)]
+    struct Playthrough {
+        /// Minutes to the ending.
+        minutes: f64,
+        /// Longest wait between purchases, in seconds.
+        longest_wait: u32,
+        /// Minute stage 3 starts.
+        stage_three: f64,
+        /// Minutes of every visible milestone: a source reaching a presence level or a sprinkle.
+        marks: Vec<f64>,
+    }
+
     /// Plays like a person: the best value, or something affordable if that is over 90 s away.
-    /// Returns minutes to the ending and the longest wait between purchases, in seconds.
-    fn play(clicks: impl Fn(u32) -> f64) -> (f64, u32) {
+    fn play(clicks: impl Fn(u32) -> f64) -> Playthrough {
         let mut e = Economy::default();
         let (mut bought_at, mut longest) = (0, 0);
+        let (mut reached, mut sprinkles, mut stage_three) = ([[false; 4]; 6], 0, None);
+        let mut marks = Vec::new();
         for t in 0..40_000u32 {
             let cps = clicks(t);
             let before = e.lifetime;
             e.tick(1.0);
             e.earn(cps * e.click_value());
             let income = (e.lifetime - before).max(1e-9);
+            let minute = t as f64 / 60.0;
+            for i in 1..6 {
+                for (k, &level) in PRESENCE_LEVELS.iter().enumerate() {
+                    if !reached[i][k] && e.levels[i] >= level {
+                        reached[i][k] = true;
+                        marks.push(minute);
+                    }
+                }
+            }
+            marks.extend(std::iter::repeat_n(minute, e.sprinkles().saturating_sub(sprinkles)));
+            sprinkles = sprinkles.max(e.sprinkles());
+            if stage_three.is_none() && e.stage() >= 3 {
+                stage_three = Some(minute);
+            }
             if e.ended() {
-                return (t as f64 / 60.0, longest.max(t - bought_at));
+                return Playthrough { minutes: minute, longest_wait: longest.max(t - bought_at), stage_three: stage_three.unwrap_or(minute), marks };
             }
             loop {
                 let offers = offers(&e, cps);
@@ -287,23 +345,72 @@ mod tests {
                 bought_at = t;
             }
         }
-        (f64::INFINITY, longest)
+        Playthrough { minutes: f64::INFINITY, longest_wait: longest, stage_three: f64::INFINITY, marks }
+    }
+
+    fn scenarios() -> [Playthrough; 3] {
+        [
+            play(|t| if t < 600 { 3.0 } else if t < 1800 { 1.5 } else { 0.3 }),
+            play(|_| 4.0),
+            play(|t| if t < 900 { 3.0 } else { 0.02 }),
+        ]
     }
 
     #[test]
-    fn a_playthrough_takes_three_to_five_hours_without_droughts() {
-        let normal = play(|t| if t < 600 { 3.0 } else if t < 1800 { 1.5 } else { 0.3 });
-        let keen = play(|_| 4.0);
-        let idle = play(|t| if t < 900 { 3.0 } else { 0.02 });
-        for (minutes, wait) in [normal, keen, idle] {
-            assert!((180.0..=305.0).contains(&minutes), "{normal:?} {keen:?} {idle:?}");
-            assert!(wait <= 8 * 60, "{normal:?} {keen:?} {idle:?}");
+    fn a_playthrough_takes_three_to_six_hours_without_droughts() {
+        let runs = scenarios();
+        for run in &runs {
+            assert!((180.0..=360.0).contains(&run.minutes), "{runs:?}");
+            assert!(run.longest_wait <= 8 * 60, "{runs:?}");
         }
+    }
+
+    #[test]
+    fn visible_milestones_leave_no_long_quiet_stretch_from_stage_three() {
+        const QUIET_MINUTES: f64 = 12.0;
+        let runs = scenarios();
+        for run in &runs {
+            let mut times: Vec<f64> = run.marks.iter().copied().filter(|&m| m >= run.stage_three).collect();
+            times.extend([run.stage_three, run.minutes]);
+            times.sort_by(f64::total_cmp);
+            let longest = times.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
+            assert!(longest <= QUIET_MINUTES, "{runs:?}");
+        }
+    }
+
+    #[test]
+    fn sprinkles_fall_once_per_lifetime_mark() {
+        let at = |lifetime| Economy { lifetime, ..Default::default() }.sprinkles();
+        let mark = |k: i32| SPRINKLE_FROM * SPRINKLE_RATIO.powi(k);
+        assert_eq!(at(mark(0) * 0.999), 0);
+        assert_eq!(at(mark(0) * 1.001), 1);
+        assert_eq!(at(mark(1) * 0.999), 1);
+        assert_eq!(at(mark(1) * 1.001), 2);
+        assert_eq!(at(1e12), SPRINKLES);
+    }
+
+    #[test]
+    fn essence_trickles_in_before_the_first_source() {
+        let mut e = Economy::default();
+        assert!(e.rate() > 0.0);
+        e.tick(60.0);
+        assert!(e.essence > 0.0);
+        assert_eq!(e.essence, e.lifetime);
+    }
+
+    #[test]
+    fn first_source_costs_300_and_replaces_the_trickle() {
+        let mut e = Economy::default();
+        assert_eq!(e.cost(1), Some(300.0));
+        e.levels[1] = 1;
+        assert_eq!(e.rate(), 2.0);
     }
 
     #[test]
     fn formats_large_numbers() {
         assert_eq!(format(7.0), "7");
+        assert_eq!(format(0.5), "0.5");
+        assert_eq!(format(0.96), "1");
         assert_eq!(format(999.6), "1.00K");
         assert_eq!(format(53_000.0), "53.0K");
         assert_eq!(format(12e9), "12.0B");

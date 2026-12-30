@@ -40,13 +40,13 @@ fn bark_height(u: f32, v: f32) -> f32 {
     (1.0 - ridge.powi(3)) * 0.8 + (1.0 - crack.powi(6)) * 0.2
 }
 
-/// Tufts, soil and fine litter.
+/// Broad soil mottling. Fine detail comes from the blades, not from noise in the ground.
 fn ground_height(u: f32, v: f32) -> f32 {
-    fbm(u, v, 6, 6, 3) * 0.55 + fbm(u, v, 48, 48, 2) * 0.45
+    fbm(u, v, 6, 6, 3)
 }
 
 fn stone_height(u: f32, v: f32) -> f32 {
-    fbm(u, v, 5, 5, 5)
+    fbm(u, v, 5, 5, 3)
 }
 
 /// An image with its whole mip chain, without which fine detail crawls as the camera moves.
@@ -142,8 +142,7 @@ impl Textures {
         });
         let stone = shade(256, |u, v| {
             let k = 0.6 + stone_height(u, v) * 0.75;
-            let speck = if fbm(u, v, 64, 64, 1) > 0.8 { 0.85 } else { 1.0 };
-            [k * speck * 1.03, k * speck, k * speck * 0.95]
+            [k * 1.03, k, k * 0.95]
         });
         let leaf = shade(64, |u, v| {
             let midrib = (1.0 - (u - 0.5).abs() * 22.0).max(0.0);
@@ -158,8 +157,8 @@ impl Textures {
         });
         Self {
             bark: Surface { color: images.add(bark), normal: images.add(normals(256, 7.0, bark_height)) },
-            ground: Surface { color: images.add(ground), normal: images.add(normals(size, 5.0, ground_height)) },
-            stone: Surface { color: images.add(stone), normal: images.add(normals(256, 6.0, stone_height)) },
+            ground: Surface { color: images.add(ground), normal: images.add(normals(size, 2.0, ground_height)) },
+            stone: Surface { color: images.add(stone), normal: images.add(normals(256, 3.0, stone_height)) },
             leaf: images.add(leaf),
             blot: images.add(blot),
         }

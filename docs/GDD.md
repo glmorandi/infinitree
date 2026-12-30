@@ -3,14 +3,14 @@
 **Version:** 0.8 · **Updated:** 2026-12-27 · [Features](#feature-index) · [Decisions](#decisions) · [Change log](#change-log) · [Architecture](ARCHITECTURE.md)
 
 ## Summary
-A relaxing 3D incremental game in which you nurture a sprout into a tree that reaches beyond the universe. You click, buy upgrades and let the tree grow on its own while the world changes around it. It has a definitive ending after 3–5 hours: no prestige, no reset, no endless grind.
+A relaxing 3D incremental game in which you nurture a sprout into a tree that reaches beyond the universe. You click, buy upgrades and let the tree grow on its own while the world changes around it. It has a definitive ending after 3–6 hours: no prestige, no reset, no endless grind.
 
 | | |
 |---|---|
 | Genre and camera | 3D incremental / idle; cinematic, gently moving camera |
 | Audience | Casual players looking for something calm [ASSUMPTION] |
 | Platforms and input | Desktop and mobile browsers; mouse or touch |
-| Session | 3–5 hours to the ending, over one or more visits |
+| Session | 3–6 hours to the ending, over one or more visits |
 | Engine | Bevy (Rust) compiled to WebAssembly, hosted on GitHub Pages |
 | Scope | Small release; first milestone is one beautiful meadow with a sprout |
 
@@ -57,11 +57,11 @@ Stages are reached by growth, not by timers. Times are targets; thresholds are i
 
 ## Milestones
 1. **M1, sprout in a meadow:** economy (stages 1–2), procedural tree, camera, HUD, ambient audio, web deploy · done when: the GitHub Pages build runs on a desktop and a phone, clicking and one automatic upgrade visibly grow the sprout, and the first 5 minutes look good enough to keep watching.
-2. **M2, the journey:** stages 3–6, environments, save, ending · done when: a full playthrough from a fresh save reaches the completion screen in 3–5 hours.
+2. **M2, the journey:** stages 3–6, environments, save, ending · done when: a full playthrough from a fresh save reaches the completion screen in 3–6 hours.
 3. **M3, polish:** quality settings, audio, final transformation · done when: the performance budgets in the [tree note](features/procedural-tree/design.md#numbers) hold on the target devices.
 
 ## Game-level acceptance
-- A playthrough with no prior knowledge ends in 3–5 hours.
+- A playthrough with no prior knowledge ends in 3–6 hours.
 - Each of the six stages is recognisable from a screenshot without the HUD.
 - After the ending nothing asks the player to keep going.
 
