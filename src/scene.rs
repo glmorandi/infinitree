@@ -737,6 +737,11 @@ fn scale_tree(
     root.scale = Vec3::new(h * (1.0 + bounce * 0.5), h * (1.0 + bounce), h * (1.0 + bounce * 0.5));
 }
 
+/// The sprout is framed 13% closer; the distance eases back to normal by the first stage.
+fn sprout_closeness(g: f32) -> f32 {
+    1.0 - 0.13 * (1.0 - ((g - 0.75) / 0.25).clamp(0.0, 1.0))
+}
+
 fn scale_soil(look: Res<Look>, mut soil: Single<&mut Transform, With<Soil>>) {
     let h = by_stage(DISPLAY_HEIGHT, look.shown);
     let radius = soil_radius(tree::foot_radius(look.shown) * h, h);
@@ -758,7 +763,7 @@ fn camera(
     // The camera steps back to take in a new stage, then returns.
     let still = settings.reduce_motion;
     let swell = if still { 1.0 } else { 1.0 + (look.cheer * std::f32::consts::PI).sin() * 0.22 };
-    let distance = (h * by_stage([2.1, 2.6, 2.75, 2.75, 3.15, 3.3, 3.4], look.shown) + 0.2) * back * swell * (1.0 + finale.pull() / back) * f32::from(settings.zoom) / 100.0;
+    let distance = (h * by_stage([2.1, 2.6, 2.75, 2.75, 3.15, 3.3, 3.4], look.shown) + 0.2) * back * swell * (1.0 + finale.pull() / back) * f32::from(settings.zoom) / 100.0 * sprout_closeness(look.shown);
     let yaw = if settings.sway && !still { (time.elapsed_secs() * 0.05).sin() * 0.35 } else { 0.0 };
     let eye_y = h * by_stage([0.95, 0.7, 0.62, 0.55, 0.55, 0.55, 0.55], look.shown) + 0.08;
     camera.translation = Vec3::new(yaw.sin() * distance, eye_y, yaw.cos() * distance);
@@ -929,6 +934,13 @@ mod tests {
         let ended = Economy { lifetime: THRESHOLDS[5], ..Default::default() };
         assert_eq!(stage_seen(None, &ended), 7);
         assert_eq!(stage_seen(Some(Return { from: 5.5, secs: Some(1.0) }), &ended), 6);
+    }
+
+    #[test]
+    fn the_camera_is_closer_only_while_the_tree_is_a_sprout() {
+        assert!((0.85..=0.9).contains(&sprout_closeness(0.25)));
+        assert_eq!(sprout_closeness(1.0), 1.0);
+        assert_eq!(sprout_closeness(4.0), 1.0);
     }
 
     #[test]
