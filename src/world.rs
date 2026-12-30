@@ -178,7 +178,7 @@ fn sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: 
 fn tint(
     look: Res<Look>,
     clear: Res<ClearColor>,
-    time: Res<Time>,
+    game: Res<Game>,
     settings: Res<Settings>,
     sun_material: Single<&MeshMaterial3d<StandardMaterial>, With<Sun>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -202,7 +202,7 @@ fn tint(
         by_stage([0.52, 0.47, 0.42, 0.36, 0.28, 0.02, 0.01], g),
         by_stage([0.82, 0.82, 0.76, 0.70, 0.66, 0.10, 0.08], g),
     );
-    let (golden, night) = daylight(if settings.day_cycle { time.elapsed_secs() } else { 0.0 }, g);
+    let (golden, night) = daylight(if settings.day_cycle { game.played as f32 } else { 0.0 }, g);
     let top = top.mix(&Color::srgb(0.38, 0.36, 0.66), golden * 0.7).mix(&Color::srgb(0.03, 0.05, 0.16), night);
     // By night the sun gives way to a pale moon.
     if let Some(mut m) = materials.get_mut(&sun_material.0) {

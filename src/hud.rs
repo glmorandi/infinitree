@@ -130,6 +130,14 @@ fn height_label(growth: f64) -> String {
     }
 }
 
+/// The stage name and height of the tree, or that it is complete.
+pub fn stage_line(e: &Economy) -> String {
+    if e.ended() {
+        return "Complete".into();
+    }
+    format!("{}   {}", STAGE_NAMES[e.stage() - 1], height_label(e.growth()))
+}
+
 fn shadow() -> TextShadow {
     TextShadow { offset: Vec2::splat(1.0), color: Color::srgba(0.0, 0.0, 0.0, 0.35) }
 }
@@ -527,8 +535,7 @@ fn labels(game: Res<Game>, finale: Res<Finale>, look: Res<Look>, toast: Res<Toas
             Label::Essence => economy::format(e.essence),
             Label::Rate if e.rate() == 0.0 => String::new(),
             Label::Rate => format!("{} per second", economy::format(e.rate())),
-            Label::Stage if e.ended() => "Complete".into(),
-            Label::Stage => format!("{}   {}", STAGE_NAMES[e.stage() - 1], height_label(e.growth())),
+            Label::Stage => stage_line(e),
             Label::Ending => format!(
                 "Infinitree\nFrom a single leaf to infinity.\nWith you along the way: {}.\nYou nurtured it for {}. Thank you.",
                 company(e),
@@ -705,5 +712,13 @@ mod tests {
         assert_eq!(wait(100.0, 0.0, 0.0), "");
         assert_eq!(wait(100.0, 1.0, 10.0), "    10s");
         assert_eq!(wait(7200.0, 0.0, 1.0), "    2h 00m");
+    }
+
+    #[test]
+    fn the_stage_line_names_the_stage_until_the_tree_is_complete() {
+        let young = Economy { lifetime: 0.0, ..Default::default() };
+        assert!(stage_line(&young).starts_with("The Beginning   "));
+        let complete = Economy { lifetime: economy::THRESHOLDS[5], ..Default::default() };
+        assert_eq!(stage_line(&complete), "Complete");
     }
 }

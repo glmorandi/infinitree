@@ -708,7 +708,7 @@ fn camera(
 #[allow(clippy::too_many_arguments)]
 fn sky(
     look: Res<Look>,
-    time: Res<Time>,
+    game: Res<Game>,
     mut clear: ResMut<ClearColor>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut fog: Single<&mut DistanceFog>,
@@ -722,7 +722,7 @@ fn sky(
         [0.87, 0.85, 0.77, 0.80, 0.89, 0.24, 0.20],
     ];
     let g = look.shown;
-    let (golden, night) = daylight(if settings.day_cycle { time.elapsed_secs() } else { 0.0 }, g);
+    let (golden, night) = daylight(if settings.day_cycle { game.played as f32 } else { 0.0 }, g);
     let color = Color::srgb(by_stage(SKY[0], g), by_stage(SKY[1], g), by_stage(SKY[2], g))
         .mix(&Color::srgb(0.96, 0.69, 0.52), golden * 0.75)
         .mix(&Color::srgb(0.20, 0.26, 0.46), night * 0.85);
@@ -782,9 +782,9 @@ fn sway(time: Res<Time>, mut q: Query<(&Sway, &mut Transform)>) {
     }
 }
 
-fn drift(look: Res<Look>, time: Res<Time>, settings: Res<Settings>, mut q: Query<(&Orb, &mut Transform)>) {
+fn drift(look: Res<Look>, game: Res<Game>, time: Res<Time>, settings: Res<Settings>, mut q: Query<(&Orb, &mut Transform)>) {
     // The motes read as fireflies once it gets dark.
-    let (_, night) = daylight(if settings.day_cycle { time.elapsed_secs() } else { 0.0 }, look.shown);
+    let (_, night) = daylight(if settings.day_cycle { game.played as f32 } else { 0.0 }, look.shown);
     let h = by_stage(DISPLAY_HEIGHT, look.shown).max(0.9);
     let s = time.elapsed_secs() * 0.25;
     for (orb, mut t) in &mut q {
