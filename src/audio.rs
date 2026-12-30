@@ -17,6 +17,7 @@ pub struct Sounds {
     music: Handle<AudioSource>,
     nature: Handle<AudioSource>,
     pluck: [Handle<AudioSource>; 5],
+    bell: Handle<AudioSource>,
     buy: Handle<AudioSource>,
     milestone: Handle<AudioSource>,
     menu: Handle<AudioSource>,
@@ -37,6 +38,7 @@ struct Effect;
 pub enum Chime {
     Menu,
     Tap,
+    Bell,
     Buy,
     Milestone,
 }
@@ -161,6 +163,7 @@ fn setup(mut commands: Commands, mut assets: ResMut<Assets<AudioSource>>) {
         nature: assets.add(wav(&nature())),
         // A pentatonic scale: rapid tapping never sounds wrong.
         pluck: [523.25, 587.33, 659.25, 783.99, 880.0].map(|hz| assets.add(wav(&notes(&[hz], 0.0, 6.0)))),
+        bell: assets.add(wav(&notes(&[1046.5, 1568.0], 0.05, 4.0))),
         buy: assets.add(wav(&notes(&[659.25, 987.77], 0.09, 5.0))),
         milestone: assets.add(wav(&notes(&[523.25, 659.25, 783.99, 1046.5], 0.16, 2.5))),
         menu: assets.add(wav(&notes(&[392.0], 0.0, 18.0))),
@@ -199,7 +202,7 @@ fn play(
     }
     let loud = level(&game, &settings, settings.effects);
     // Fast tapping must not stack into noise.
-    if loud == 0.0 || (chime == Chime::Tap && ringing.iter().count() >= 5) {
+    if loud == 0.0 || (matches!(chime, Chime::Tap | Chime::Bell) && ringing.iter().count() >= 5) {
         return;
     }
     let source = match chime {
@@ -208,6 +211,7 @@ fn play(
             sounds.next = (sounds.next + 2) % sounds.pluck.len();
             sounds.pluck[sounds.next].clone()
         }
+        Chime::Bell => sounds.bell.clone(),
         Chime::Buy => sounds.buy.clone(),
         Chime::Milestone => sounds.milestone.clone(),
     };
