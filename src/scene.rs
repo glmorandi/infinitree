@@ -582,11 +582,11 @@ fn setup(
     // Drifting motes of light.
     let glow = materials.add(StandardMaterial {
         base_color: Color::BLACK,
-        emissive: LinearRgba::rgb(5.0, 4.2, 1.8),
+        emissive: LinearRgba::rgb(2.5, 2.1, 0.9),
         ..default()
     });
     let orb = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
-    for i in 0..(40 / detail) {
+    for i in 0..(24 / detail) {
         let origin = mote_origin(&mut rng);
         commands.spawn((
             Mesh3d(orb.clone()),
