@@ -34,7 +34,6 @@ enum Label {
     Essence,
     Rate,
     Stage,
-    Next,
     Hint,
     Toast,
     Sound,
@@ -191,7 +190,6 @@ fn setup(mut commands: Commands) {
             (Label::Essence, text(30.0, TEXT), Pickable::IGNORE),
             (Label::Rate, text(12.0, DIM), Pickable::IGNORE),
             (Label::Stage, text(13.0, SAGE), Pickable::IGNORE),
-            (Label::Next, text(12.0, DIM), Pickable::IGNORE),
             (
                 Node { column_gap: px(4), margin: UiRect::top(px(3)), ..default() },
                 Pickable::IGNORE,
@@ -535,18 +533,14 @@ fn wait(cost: f64, essence: f64, rate: f64) -> String {
     format!("    {}", duration(((cost - essence) / rate).ceil()))
 }
 
-fn labels(game: Res<Game>, finale: Res<Finale>, look: Res<Look>, toast: Res<Toast>, admiring: Res<Admiring>, settings: Res<Settings>, time: Res<Time>, mut q: Query<(&Label, &mut Text)>) {
+fn labels(game: Res<Game>, finale: Res<Finale>, look: Res<Look>, toast: Res<Toast>, admiring: Res<Admiring>, settings: Res<Settings>, mut q: Query<(&Label, &mut Text)>) {
     let e = &game.economy;
-    let now = time.elapsed_secs_f64();
     for (label, mut text) in &mut q {
         let value = match *label {
             Label::Essence => economy::format(e.essence),
             Label::Rate if e.rate() == 0.0 => String::new(),
             Label::Rate => format!("{} per second", economy::format(e.rate())),
             Label::Stage => stage_line(e),
-            Label::Next => e
-                .secs_to_next_stage(game.taps_per_sec(now))
-                .map_or(String::new(), |secs| format!("Next stage in {}", duration(secs.ceil()))),
             Label::Ending => format!(
                 "Infinitree\nFrom a single leaf to infinity.\nWith you along the way: {}.\nYou nurtured it for {}. Thank you.",
                 company(e),

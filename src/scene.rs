@@ -39,6 +39,9 @@ struct KeyLight;
 struct ContactShade;
 
 #[derive(Component)]
+struct Soil;
+
+#[derive(Component)]
 struct Land;
 
 /// Small life that the low preset leaves out.
@@ -52,6 +55,18 @@ struct Bumps(Vec<(Handle<StandardMaterial>, Handle<Image>)>);
 /// Island radius as a share of the meadow.
 const ISLAND: f32 = 0.17;
 
+/// Soil radius is the trunk foot, held between a floor of 0,24 and a ceiling of 0,25 of the tree height.
+/// The ceiling applies from stage 2 and also holds at stage 3 (decided in ticket 15).
+const SOIL_FLOOR: f32 = 0.24;
+const SOIL_CEILING: f32 = 0.25;
+/// Top of the soil dome. It stays under the contact shade, so the shade is never covered.
+const SOIL_TOP: f32 = 0.02;
+const CONTACT_SHADE_Y: f32 = 0.026;
+
+fn soil_radius(foot: f32, h: f32) -> f32 {
+    foot.min(SOIL_CEILING * h).max(SOIL_FLOOR)
+}
+
 #[derive(Component)]
 struct Sway {
     home: Vec3,
@@ -62,6 +77,15 @@ struct Sway {
 struct Orb {
     origin: Vec3,
     phase: f32,
+}
+
+/// Motes gather around the crown, in tree heights, so the open sky stays clear.
+const CROWN_CENTRE: Vec3 = Vec3::new(0.0, 1.1, 0.0);
+const CROWN_REACH: f32 = 0.75;
+
+fn mote_origin(rng: &mut Rng) -> Vec3 {
+    let dir = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).normalize_or_zero();
+    CROWN_CENTRE + dir * CROWN_REACH * rng.next().cbrt()
 }
 
 /// Appears once growth passes `from`.
@@ -105,7 +129,7 @@ impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup).add_systems(
             Update,
-            (graphics, ease, rebuild_tree, scale_tree, camera, sky, island, glow, reveal, sway, drift).chain(),
+            (graphics, ease, rebuild_tree, scale_tree, scale_soil, camera, sky, island, glow, reveal, sway, drift).chain(),
         );
     }
 }
@@ -127,6 +151,40 @@ pub fn to_mesh(d: MeshData) -> Mesh {
 
 fn linear(c: [u8; 3]) -> [f32; 4] {
     Color::srgb_u8(c[0], c[1], c[2]).to_linear().to_f32_array()
+}
+
+/// Soil dome, unit radius in X and Z so only the radius scales. Its lumpy rim and moss patches hide the edge.
+fn soil() -> Mesh {
+    const RINGS: u32 = 10;
+    const SIDES: u32 = 40;
+    let brown = linear([146, 106, 74]);
+    let green = linear([96, 128, 60]);
+    let moss = linear([70, 104, 46]);
+    let mix = |from: [f32; 4], to: [f32; 4], t: f32| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t);
+    let mut d = MeshData::default();
+    for ring in 0..=RINGS {
+        let f = ring as f32 / RINGS as f32;
+        for s in 0..SIDES {
+            let a = s as f32 / SIDES as f32 * std::f32::consts::TAU;
+            let lump = 1.0 + 0.14 * (3.0 * a + 0.7).sin() + 0.07 * (7.0 * a + 2.1).sin();
+            let (x, z) = (a.cos() * f * lump, a.sin() * f * lump);
+            let edge = ((f - 0.5) * 2.0).clamp(0.0, 1.0);
+            let patch = ((a * 4.0).sin() * (f * 6.0 + a).cos()).max(0.0) * edge * 0.8;
+            d.positions.push([x, SOIL_TOP * (1.0 - f * f) - 0.003 * f, z]);
+            d.normals.push([0.0, 1.0, 0.0]);
+            d.colors.push(mix(mix(brown, green, edge), moss, patch));
+            d.uvs.push([x * 0.5, z * 0.5]);
+            d.tangents.push([1.0, 0.0, 0.0, -1.0]);
+        }
+    }
+    for ring in 0..RINGS {
+        for s in 0..SIDES {
+            let a = ring * SIDES + s;
+            let b = ring * SIDES + (s + 1) % SIDES;
+            d.indices.extend([a, b, a + SIDES, b, b + SIDES, a + SIDES]);
+        }
+    }
+    to_mesh(d)
 }
 
 /// Thin triangles scattered on a disc: grass blades, or small flower heads.
@@ -353,7 +411,7 @@ fn setup(
         ContactShade,
         Mesh3d(meshes.add(Plane3d::default().mesh().size(2.0, 2.0))),
         MeshMaterial3d(shade),
-        Transform::from_xyz(0.0, 0.026, 0.0),
+        Transform::from_xyz(0.0, CONTACT_SHADE_Y, 0.0),
         NotShadowCaster,
     ));
     // The rock underneath, revealed as the meadow lifts into the sky.
@@ -410,21 +468,18 @@ fn setup(
     layer(scatter(700 / detail, 1.5, 14.0, 0.2, 0.04, &petals, true, 4), 0.9);
     layer(scatter(1_500 / detail, 4.0, 32.0, 0.35, 0.07, &petals, true, 5), 1.8);
 
-    // A mound of fresh soil frames the sprout.
-    let soil = materials.add(StandardMaterial { base_color: Color::srgb_u8(146, 106, 74), base_color_texture: Some(textures.ground.color.clone()), ..matte.clone() });
-    commands.spawn((
-        Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(3).unwrap())),
-        MeshMaterial3d(soil),
-        Transform::from_xyz(0.0, -0.012, 0.0).with_scale(Vec3::new(0.24, 0.035, 0.24)),
-    ));
+    // A mound of fresh soil frames the trunk foot. Its rim fades into the meadow by colour, not alpha.
+    let soil_mat = materials.add(textured(StandardMaterial { base_color: lift, cull_mode: None, ..matte.clone() }, &textures.ground));
+    commands.spawn((Soil, Mesh3d(meshes.add(soil())), MeshMaterial3d(soil_mat), Transform::default()));
 
-    // Pebbles give the sprout its sense of scale.
+    // Pebbles give the sprout its sense of scale; the near ones sit together on one side.
     let stone = materials.add(StandardMaterial { base_color: Color::srgb_u8(184, 170, 150), base_color_texture: Some(textures.stone.color.clone()), ..matte.clone() });
     let pebble = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
     let mut rng = Rng(21);
+    let cluster = rng.range(0.0, std::f32::consts::TAU);
     for i in 0..26 {
         let r = if i < 9 { rng.range(0.22, 0.8) } else { rng.range(2.0, 18.0) };
-        let a = rng.range(0.0, std::f32::consts::TAU);
+        let a = if i < 9 { cluster + rng.range(-0.5, 0.5) } else { rng.range(0.0, std::f32::consts::TAU) };
         let s = if i < 9 { rng.range(0.015, 0.05) } else { rng.range(0.1, 0.45) };
         commands.spawn((
             Mesh3d(pebble.clone()),
@@ -443,8 +498,8 @@ fn setup(
         ..default()
     });
     let orb = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
-    for i in 0..(70 / detail) {
-        let origin = Vec3::new(rng.range(-1.0, 1.0), rng.range(0.1, 1.2), rng.range(-1.0, 0.8));
+    for i in 0..(40 / detail) {
+        let origin = mote_origin(&mut rng);
         commands.spawn((
             Mesh3d(orb.clone()),
             MeshMaterial3d(glow.clone()),
@@ -682,6 +737,12 @@ fn scale_tree(
     root.scale = Vec3::new(h * (1.0 + bounce * 0.5), h * (1.0 + bounce), h * (1.0 + bounce * 0.5));
 }
 
+fn scale_soil(look: Res<Look>, mut soil: Single<&mut Transform, With<Soil>>) {
+    let h = by_stage(DISPLAY_HEIGHT, look.shown);
+    let radius = soil_radius(tree::foot_radius(look.shown) * h, h);
+    soil.scale = Vec3::new(radius, 1.0, radius);
+}
+
 fn camera(
     look: Res<Look>,
     time: Res<Time>,
@@ -845,6 +906,15 @@ mod tests {
     use crate::economy::THRESHOLDS;
 
     #[test]
+    fn motes_gather_around_the_crown() {
+        let mut rng = Rng(21);
+        for _ in 0..500 {
+            let origin = mote_origin(&mut rng);
+            assert!((origin - CROWN_CENTRE).length() <= CROWN_REACH + 1e-4, "{origin}");
+        }
+    }
+
+    #[test]
     fn only_a_long_absence_that_adds_a_geometry_step_comes_back() {
         assert_eq!(returned_from(61.0, 1.0, 1.05), Some(1.0));
         assert_eq!(returned_from(60.0, 1.0, 1.05), None, "a minute is not more than a minute");
@@ -882,5 +952,24 @@ mod tests {
             assert!((last..=3.0).contains(&g), "{i}: {g}");
             last = g;
         }
+    }
+
+    #[test]
+    fn the_soil_keeps_its_floor_at_the_sprout_and_its_ceiling_from_stage_two() {
+        assert_eq!(soil_radius(0.0066, 0.55), 0.24, "broto: o piso vale mesmo com teto menor");
+        assert_eq!(soil_radius(100.0, 2.2), 0.55, "estágio 2: teto de 0,25 da altura");
+        assert_eq!(soil_radius(0.8, 6.0), 0.8, "entre piso e teto, segue a base do tronco");
+    }
+
+    #[test]
+    fn the_soil_follows_the_trunk_foot_at_the_final_stage() {
+        let h = by_stage(DISPLAY_HEIGHT, 6.0);
+        let foot = tree::foot_radius(6.0) * h;
+        assert!((soil_radius(foot, h) - foot).abs() < 1e-6, "foot {foot}");
+    }
+
+    #[test]
+    fn the_soil_stays_under_the_contact_shade() {
+        assert!(SOIL_TOP < CONTACT_SHADE_Y);
     }
 }

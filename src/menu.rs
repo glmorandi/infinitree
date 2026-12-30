@@ -61,7 +61,7 @@ pub enum Screen {
     Playing,
     Paused,
     Settings(Tab),
-    /// Debug builds only: pick a stage to start from.
+    /// Pick a stage to start from; nothing is saved.
     Stages,
     /// Asking before the tree is replaced.
     Confirm,
@@ -485,9 +485,7 @@ fn draw(
                             page.note("Another tree can be planted any time.", SAGE);
                             page.button("New tree", Action::AskNew);
                         }
-                        if cfg!(debug_assertions) {
-                            page.button("Jump to stage", Action::Stages);
-                        }
+                        page.button("Jump to stage", Action::Stages);
                         page.button("Settings", Action::OpenSettings);
                         page.button("Save and leave", Action::Leave);
                     }
