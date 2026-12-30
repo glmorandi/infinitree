@@ -26,6 +26,8 @@ const LAYER_PITCHES: [[f32; 5]; 4] = [
 const FADE: f32 = 8.0;
 /// Nature-only rest, in seconds, between a layer leaving and the next one entering.
 const REST: (f32, f32) = (20.0, 40.0);
+/// Longest step a helper's clock takes in one frame, so a hidden tab does not ring every helper at once.
+const MAX_CHIME_STEP: f32 = 0.5;
 /// Helper chimes stay under the sound effects, so a few of them never drown the taps.
 const HELPER_VOLUME: f32 = 0.4;
 const TAU: f32 = std::f32::consts::TAU;
@@ -238,12 +240,13 @@ fn layer_for(stage: usize) -> Option<usize> {
 
 impl Score {
     fn new(seed: u64) -> Self {
-        Self { stage: 0, next: None, audible: None, wait: 0.0, chimes: [0.0; HELPERS.len()], rng: Rng(seed) }
+        let chimes = std::array::from_fn(|helper| Rng(helper as u64 + 1).range(REST.0, REST.1));
+        Self { stage: 0, next: None, audible: None, wait: 0.0, chimes, rng: Rng(seed) }
     }
 
     /// Whether a helper chimes this frame. Each chime is followed by a 20 to 40 s rest.
     fn chime_due(&mut self, helper: usize, dt: f32) -> bool {
-        self.chimes[helper] -= dt;
+        self.chimes[helper] -= dt.min(MAX_CHIME_STEP);
         if self.chimes[helper] > 0.0 {
             return false;
         }
@@ -415,9 +418,25 @@ mod tests {
     #[test]
     fn a_helper_chimes_then_rests_20_to_40_seconds() {
         let mut score = Score::new(5);
-        assert!(score.chime_due(0, 1.0));
-        let rest = (1..=100).find(|_| score.chime_due(0, 1.0)).expect("the helper chimes again");
-        assert!((20..=40).contains(&rest), "rest {rest}");
+        let first = (1..=200).find(|_| score.chime_due(0, 0.5)).expect("the helper chimes") as f32 * 0.5;
+        assert!((20.0..=40.0).contains(&first), "first {first}");
+        let rest = (1..=200).find(|_| score.chime_due(0, 0.5)).expect("the helper chimes again") as f32 * 0.5;
+        assert!((20.0..=40.0).contains(&rest), "rest {rest}");
+    }
+
+    #[test]
+    fn helpers_joined_together_do_not_all_chime_on_one_frame() {
+        let mut score = Score::new(5);
+        let frame = 1.0 / 60.0;
+        let busiest = (0..2400).map(|_| (0..HELPERS.len()).filter(|&h| score.chime_due(h, frame)).count()).max();
+        assert!(busiest.unwrap() <= 2, "busiest frame {busiest:?}");
+    }
+
+    #[test]
+    fn a_long_frame_after_a_hidden_tab_does_not_ring_every_helper() {
+        let mut score = Score::new(5);
+        let rang = (0..HELPERS.len()).filter(|&h| score.chime_due(h, 600.0)).count();
+        assert_eq!(rang, 0);
     }
 
     #[test]
