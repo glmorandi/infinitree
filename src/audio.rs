@@ -13,11 +13,19 @@ use crate::tree::Rng;
 
 const RATE: u32 = 22_050;
 const LOOP_SECS: f32 = 24.0;
+const LAYER_SECS: [f32; 4] = [24.0, 31.0, 37.0, 41.0];
+/// Every chord tone is from C major pentatonic, so any mix of layers is consonant.
+const LAYER_PITCHES: [[f32; 5]; 4] = [
+    [130.81, 196.0, 261.63, 329.63, 440.0],
+    [146.83, 220.0, 293.66, 392.0, 587.33],
+    [97.99, 164.81, 261.63, 392.0, 659.25],
+    [110.0, 146.83, 329.63, 523.25, 783.99],
+];
 const TAU: f32 = std::f32::consts::TAU;
 
 #[derive(Resource)]
 pub struct Sounds {
-    music: Handle<AudioSource>,
+    layers: [Handle<AudioSource>; 4],
     nature: Handle<AudioSource>,
     pluck: [Handle<AudioSource>; 5],
     bell: Handle<AudioSource>,
@@ -82,21 +90,21 @@ fn loop_len() -> usize {
 }
 
 /// Whole cycles per loop keep every tone continuous at the seam.
-fn tone(hz: f32, t: f32) -> f32 {
-    (TAU * (hz * LOOP_SECS).round() / LOOP_SECS * t).sin()
+fn tone(hz: f32, t: f32, secs: f32) -> f32 {
+    (TAU * (hz * secs).round() / secs * t).sin()
 }
 
 /// A slow pad whose chord tones swell at their own pace.
-fn music() -> Vec<f32> {
-    (0..loop_len())
+fn pad(hzs: &[f32], secs: f32) -> Vec<f32> {
+    (0..(secs * RATE as f32) as usize)
         .map(|i| {
             let t = i as f32 / RATE as f32;
-            let mut pad = 0.0;
-            for (j, hz) in [130.81, 196.0, 261.63, 329.63, 440.0].iter().enumerate() {
-                let swell = 0.5 + 0.5 * tone((j + 1) as f32 / LOOP_SECS, t);
-                pad += (tone(*hz, t) + tone(hz * 1.003, t)) * swell / (j + 2) as f32;
+            let mut out = 0.0;
+            for (j, hz) in hzs.iter().enumerate() {
+                let swell = 0.5 + 0.5 * tone((j + 1) as f32 / secs, t, secs);
+                out += (tone(*hz, t, secs) + tone(hz * 1.003, t, secs)) * swell / (j + 2) as f32;
             }
-            pad * 0.05
+            out * 0.05
         })
         .collect()
 }
@@ -121,7 +129,7 @@ fn nature() -> Vec<f32> {
             } else {
                 wind[i]
             };
-            w * (0.65 + 0.35 * tone(1.0 / 8.0, i as f32 / RATE as f32)) * 0.7
+            w * (0.65 + 0.35 * tone(1.0 / 8.0, i as f32 / RATE as f32, LOOP_SECS)) * 0.7
         })
         .collect();
     for bird in 0..9 {
@@ -162,7 +170,7 @@ fn notes(pitches: &[f32], gap: f32, decay: f32) -> Vec<f32> {
 
 fn setup(mut commands: Commands, mut assets: ResMut<Assets<AudioSource>>) {
     commands.insert_resource(Sounds {
-        music: assets.add(wav(&music())),
+        layers: std::array::from_fn(|k| assets.add(wav(&pad(&LAYER_PITCHES[k], LAYER_SECS[k])))),
         nature: assets.add(wav(&nature())),
         // A pentatonic scale: rapid tapping never sounds wrong.
         pluck: [523.25, 587.33, 659.25, 783.99, 880.0].map(|hz| assets.add(wav(&notes(&[hz], 0.0, 6.0)))),
@@ -195,7 +203,8 @@ fn start_loops(
         return;
     }
     sounds.started = true;
-    for (source, is_music) in [(sounds.music.clone(), true), (sounds.nature.clone(), false)] {
+    let music = sounds.layers.clone().map(|source| (source, true));
+    for (source, is_music) in music.into_iter().chain([(sounds.nature.clone(), false)]) {
         // Silent at first; `mix` fades it in.
         let playback = PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0));
         commands.spawn((Looping { is_music }, AudioPlayer(source), playback));
@@ -267,8 +276,15 @@ mod tests {
     use bevy::input::ButtonState;
 
     #[test]
+    fn layers_last_24_31_37_and_41_seconds() {
+        let seconds: Vec<usize> = LAYER_PITCHES.iter().zip(LAYER_SECS).map(|(hzs, secs)| pad(hzs, secs).len() / RATE as usize).collect();
+        assert_eq!(seconds, [24, 31, 37, 41]);
+    }
+
+    #[test]
     fn loops_are_audible_and_seamless_without_clipping() {
-        for a in [music(), nature()] {
+        let loops = LAYER_PITCHES.iter().zip(LAYER_SECS).map(|(hzs, secs)| pad(hzs, secs)).chain([nature()]);
+        for a in loops {
             let peak = a.iter().fold(0.0f32, |m, s| m.max(s.abs()));
             assert!((0.05..1.0).contains(&peak), "peak {peak}");
             assert!((a[0] - a[a.len() - 1]).abs() < 0.05);
@@ -299,10 +315,10 @@ mod tests {
         assert_eq!(loop_count(&mut app), 0);
         app.world_mut().write_message(MouseButtonInput { button: MouseButton::Left, state: ButtonState::Pressed, window: Entity::PLACEHOLDER });
         app.update();
-        assert_eq!(loop_count(&mut app), 2);
+        assert_eq!(loop_count(&mut app), 5);
         app.world_mut().write_message(MouseButtonInput { button: MouseButton::Left, state: ButtonState::Pressed, window: Entity::PLACEHOLDER });
         app.update();
-        assert_eq!(loop_count(&mut app), 2);
+        assert_eq!(loop_count(&mut app), 5);
     }
 
     #[test]
@@ -310,7 +326,7 @@ mod tests {
         let mut app = gesture_app();
         app.world_mut().write_message(TouchInput { phase: TouchPhase::Started, position: Vec2::ZERO, window: Entity::PLACEHOLDER, force: None, id: 1 });
         app.update();
-        assert_eq!(loop_count(&mut app), 2);
+        assert_eq!(loop_count(&mut app), 5);
     }
 
     #[test]
