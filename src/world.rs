@@ -40,9 +40,9 @@ enum Motion {
 struct Wing(f32);
 
 #[derive(Component)]
-struct Spark {
-    velocity: Vec3,
-    life: f32,
+pub(crate) struct Spark {
+    pub(crate) velocity: Vec3,
+    pub(crate) life: f32,
 }
 
 /// A leaf on its way down; the number sets where and when.
@@ -63,9 +63,9 @@ struct Mountain(f32);
 struct FarTree;
 
 #[derive(Resource)]
-struct SparkLook {
-    mesh: Handle<Mesh>,
-    material: Handle<StandardMaterial>,
+pub(crate) struct SparkLook {
+    pub(crate) mesh: Handle<Mesh>,
+    pub(crate) material: Handle<StandardMaterial>,
 }
 
 pub struct WorldPlugin;

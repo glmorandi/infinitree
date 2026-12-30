@@ -1,7 +1,14 @@
 //! Things in the world that answer a touch. Every touch earns the same Essence and sound;
 //! a target only adds a short reaction on top.
 
+use std::f32::consts::TAU;
+
+use bevy::ecs::system::SystemParam;
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
+
+use crate::settings::Settings;
+use crate::world::{Spark, SparkLook};
 
 /// Targets in the order a touch prefers them. The crown comes last: it covers what sits behind it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,7 +34,7 @@ const GAP: f32 = 0.3;
 const BIG_GAP: f32 = 60.0;
 const VARIATIONS: u32 = 3;
 /// Shortcut: a guess until measured on a phone; the sparks of one touch must stay under it.
-pub const MAX_SPARKS: usize = 160;
+const MAX_SPARKS: usize = 160;
 
 /// A place in the world that answers a touch. `at` and `reach` are in the entity's own units.
 #[derive(Component, Clone, Copy)]
@@ -99,6 +106,79 @@ impl Reactions {
 /// Whether `extra` more sparks fit under the cap alongside `existing`.
 pub fn room(existing: usize, extra: usize) -> bool {
     existing + extra <= MAX_SPARKS
+}
+
+/// Everything a touch needs to find what it landed on and answer it.
+#[derive(SystemParam)]
+pub struct Touches<'w, 's> {
+    commands: Commands<'w, 's>,
+    reactions: ResMut<'w, Reactions>,
+    settings: Res<'w, Settings>,
+    look: Res<'w, SparkLook>,
+    sparks: Query<'w, 's, (), With<Spark>>,
+    camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<Camera3d>>,
+    targets: Query<'w, 's, (&'static Touchable, &'static GlobalTransform, &'static InheritedVisibility)>,
+}
+
+/// Sky sparks fly from this far in front of the camera; the sky has no size of its own.
+const SKY_DISTANCE: f32 = 20.0;
+const SKY_REACH: f32 = 4.0;
+
+impl Touches<'_, '_> {
+    /// Answers a touch at `at` (logical pixels) and returns what it landed on.
+    pub fn answer(&mut self, at: Vec2, now: f32) -> Kind {
+        let (camera, camera_at) = *self.camera;
+        let mut hits = Vec::new();
+        for (target, gt, visible) in &self.targets {
+            if !visible.get() {
+                continue;
+            }
+            let centre = gt.transform_point(target.at);
+            let reach = target.reach * gt.scale().max_element();
+            let Ok(screen) = camera.world_to_viewport(camera_at, centre) else { continue };
+            let edge = camera.world_to_viewport(camera_at, centre + camera_at.right().as_vec3() * reach).unwrap_or(screen);
+            hits.push((target.kind, centre, reach, share(at.distance(screen), screen.distance(edge))));
+        }
+        let shares: Vec<(Kind, f32)> = hits.iter().map(|&(kind, _, _, s)| (kind, s)).collect();
+        let (kind, centre, reach) = match pick(&shares) {
+            Some(i) => (hits[i].0, hits[i].1, hits[i].2),
+            None => {
+                let point = camera.viewport_to_world(camera_at, at).map_or(camera_at.translation(), |ray| ray.get_point(SKY_DISTANCE));
+                (Kind::Sky, point, SKY_REACH)
+            }
+        };
+        let Some(reaction) = self.reactions.admit(kind, now) else { return kind };
+        if !self.settings.reduce_motion {
+            self.burst(kind, centre, reach, &reaction);
+        }
+        kind
+    }
+
+    fn burst(&mut self, kind: Kind, at: Vec3, reach: f32, reaction: &Reaction) {
+        let count = 6 + 4 * reaction.variant as usize + if reaction.big { 24 } else { 0 };
+        if !room(self.sparks.iter().count(), count) {
+            return;
+        }
+        let life = 0.5 + 0.2 * reaction.variant as f32;
+        let speed = reach * if reaction.big { 1.6 } else { 0.8 };
+        for i in 0..count {
+            let a = i as f32 / count as f32 * TAU;
+            let dir = match kind {
+                // Ripples spread flat over the water.
+                Kind::Pond => Vec3::new(a.cos(), 0.0, a.sin()),
+                // Spores rise from the caps.
+                Kind::Mushrooms => Vec3::new(a.cos() * 0.3, 1.0, a.sin() * 0.3),
+                _ => Vec3::new(a.cos(), 0.5, a.sin()),
+            };
+            self.commands.spawn((
+                Spark { velocity: dir.normalize() * speed / life.sqrt(), life },
+                Mesh3d(self.look.mesh.clone()),
+                MeshMaterial3d(self.look.material.clone()),
+                Transform::from_translation(at).with_scale(Vec3::splat((reach * 0.05).max(0.01))),
+                NotShadowCaster,
+            ));
+        }
+    }
 }
 
 #[cfg(test)]

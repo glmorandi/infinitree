@@ -11,6 +11,7 @@ use crate::finale::Finale;
 use crate::tree::by_stage;
 use crate::menu::{Menu, MenuSystems, Screen};
 use crate::settings::{ADMIRE, PAUSE, Settings, TAP, key_name};
+use crate::touch::{Kind, Reactions, Touches};
 use crate::world::Bought;
 use crate::{Game, save};
 
@@ -104,6 +105,7 @@ impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Toast>()
             .init_resource::<Admiring>()
+            .init_resource::<Reactions>()
             .add_systems(Startup, setup)
             .add_systems(Update, (key_tap, announce, labels, shop, layout, ending, journey, float_text, fade, admire, backing).after(MenuSystems));
     }
@@ -376,6 +378,7 @@ fn tap(
     scale: Res<UiScale>,
     menu: Res<Menu>,
     mut count: Local<u32>,
+    mut touches: Touches<'_, '_>,
 ) {
     if !menu.playing() {
         return;
@@ -383,7 +386,8 @@ fn tap(
     let now = time.elapsed_secs_f64();
     let Some(gained) = game.tap(now) else { return };
     game.last_click = time.elapsed_secs();
-    chime.write(Chime::Tap);
+    let touched = touches.answer(press.pointer.position, time.elapsed_secs());
+    chime.write(if touched == Kind::Mushrooms { Chime::Bell } else { Chime::Tap });
     let at = press.pointer.position / scale.0;
     // Fan the numbers out so fast taps stay readable.
     *count = count.wrapping_add(1);
