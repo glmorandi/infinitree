@@ -103,7 +103,7 @@ impl Plugin for HudPlugin {
             .init_resource::<Admiring>()
             .init_resource::<Reactions>()
             .init_resource::<Gestures>()
-            .add_systems(Startup, setup)
+            .add_systems(Startup, setup.after(theme::load_serif))
             .add_systems(Update, (key_tap, announce, labels, shop, layout, touch_targets, ending, journey, float_text, fade, admire, backing).after(MenuSystems));
     }
 }

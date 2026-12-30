@@ -31,7 +31,7 @@ impl Plugin for ThemePlugin {
     }
 }
 
-fn load_serif(mut fonts: ResMut<Assets<Font>>, mut commands: Commands) {
+pub fn load_serif(mut fonts: ResMut<Assets<Font>>, mut commands: Commands) {
     let bytes = include_bytes!("../assets/fonts/Newsreader-Variable.ttf").to_vec();
     commands.insert_resource(Serif(fonts.add(Font::from_bytes(bytes))));
 }
