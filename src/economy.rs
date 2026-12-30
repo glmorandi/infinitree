@@ -60,6 +60,11 @@ pub const STAGE_NAMES: [&str; 6] = [
     "Cosmic Growth",
     "Infinitree",
 ];
+/// Lifetime Essence where `stage` (1..=6) begins.
+pub fn stage_start(stage: usize) -> f64 {
+    if stage <= 1 { 0.0 } else { THRESHOLDS[stage - 2] }
+}
+
 const PASSIVE_PER_CLICK: f64 = 0.05;
 pub const AWAY_CAP_SECS: f64 = 30.0 * 60.0;
 pub const CLICKS_PER_SEC_CAP: u32 = 10;
@@ -226,6 +231,14 @@ mod tests {
             assert!((at(*t) - (i + 1) as f64).abs() < 1e-3);
             assert!(at(t * 0.999) <= at(*t));
         }
+    }
+
+    #[test]
+    fn each_stage_starts_at_its_own_lifetime() {
+        for stage in 1..=6 {
+            assert_eq!(Economy { lifetime: stage_start(stage), ..Default::default() }.stage(), stage);
+        }
+        assert_eq!(stage_start(1), 0.0);
     }
 
     #[test]
