@@ -24,8 +24,10 @@ use bevy::window::WindowResizeConstraints;
 use economy::{CLICKS_PER_SEC_CAP, Economy};
 use menu::{Menu, Screen};
 use settings::{Device, Settings};
+use std::collections::VecDeque;
 
 const SAVE_EVERY_SECS: f64 = 5.0;
+const TAP_WINDOW_SECS: f64 = 5.0;
 
 #[derive(Resource)]
 pub struct Game {
@@ -46,6 +48,7 @@ pub struct Game {
     pub played: f64,
     pub last_click: f32,
     taps: (f64, u32),
+    recent_taps: VecDeque<f64>,
     seen_at: f64,
     saved_at: f64,
 }
@@ -68,6 +71,7 @@ impl Game {
             played: 0.0,
             last_click: -10.0,
             taps: (0.0, 0),
+            recent_taps: VecDeque::new(),
             seen_at: now,
             saved_at: now,
         };
@@ -97,6 +101,7 @@ impl Game {
         self.notice = None;
         self.generation += 1;
         self.taps = (0.0, 0);
+        self.recent_taps.clear();
         self.seen_at = now;
         self.preview = false;
     }
@@ -120,7 +125,14 @@ impl Game {
             return None;
         }
         self.taps.1 += 1;
+        self.recent_taps.push_back(now);
+        self.recent_taps.retain(|&t| now - t < TAP_WINDOW_SECS);
         Some(self.economy.click())
+    }
+
+    /// Accepted taps per second over the last few seconds, for the time to the next stage.
+    pub fn taps_per_sec(&self, now: f64) -> f64 {
+        self.recent_taps.iter().filter(|&&t| now - t < TAP_WINDOW_SECS).count() as f64 / TAP_WINDOW_SECS
     }
 }
 
@@ -296,5 +308,16 @@ mod tests {
         let accepted = (0..50).filter(|_| game.tap(100.0).is_some()).count();
         assert_eq!(accepted as u32, CLICKS_PER_SEC_CAP);
         assert!(game.tap(101.0).is_some());
+    }
+
+    #[test]
+    fn taps_per_sec_averages_the_last_five_seconds() {
+        let mut game = Game::load();
+        game.economy = Economy::default();
+        for _ in 0..10 {
+            game.tap(100.0);
+        }
+        assert_eq!(game.taps_per_sec(104.9), 2.0);
+        assert_eq!(game.taps_per_sec(105.0), 0.0);
     }
 }
