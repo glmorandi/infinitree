@@ -108,6 +108,20 @@ fn hex(r: u8, g: u8, b: u8) -> Vec3 {
     Vec3::new(lin(r), lin(g), lin(b))
 }
 
+/// The crown's leaves fall into this many colour masses, cool at the base and warm at the top.
+const MASSES: usize = 4;
+
+fn mass_of(y: f32, centre_y: f32) -> usize {
+    let warmth = smooth((y - centre_y + 0.4) / 0.8);
+    (warmth * (MASSES - 1) as f32).round() as usize
+}
+
+/// Multiplies a leaf's colour: cool for the base mass, warm for the top one. Colour only, no alpha.
+fn mass_tint(mass: usize) -> Vec3 {
+    let t = mass as f32 / (MASSES - 1) as f32;
+    Vec3::new(0.7, 1.0, 1.25).lerp(Vec3::new(1.25, 1.05, 0.7), t)
+}
+
 fn leaf_color(g: f32, rng: &mut Rng) -> [f32; 4] {
     let greens = [hex(108, 148, 46), hex(148, 176, 52), hex(82, 124, 48), hex(186, 186, 62)];
     let cosmic = [hex(90, 220, 200), hex(150, 130, 255), hex(255, 150, 215), hex(255, 214, 120)];
@@ -313,7 +327,8 @@ impl Builder {
             let light = ((base - center).normalize_or(Vec3::Y) + Vec3::Y * 0.7).normalize();
             let ao = 0.55 + 0.45 * smooth((base.distance(center) - 0.08) / 0.3);
             let glint = rng.range(0.9, 1.12);
-            let color = [color[0] * ao * glint, color[1] * ao * glint, color[2] * ao, 1.0];
+            let mass = mass_tint(mass_of(base.y, center.y));
+            let color = [color[0] * ao * glint * mass.x, color[1] * ao * glint * mass.y, color[2] * ao * mass.z, 1.0];
             let mesh = &mut self.tree.clusters[cluster].mesh;
             // Chosen by count, not chance, so no other leaf shifts as stars appear.
             if (self.tree.leaf_count % 10) as f32 + 0.5 < smooth((self.g - 4.0) / 0.8) * 10.0 {
@@ -534,6 +549,27 @@ mod tests {
         for side in [p[1], p[3]] {
             assert!(side.y > 0.0 && side.y < 0.4, "widest part sits in the lower third, got {}", side.y);
         }
+    }
+
+    #[test]
+    fn crown_has_three_to_five_masses_from_cool_base_to_warm_top() {
+        assert_eq!(mass_of(0.0, 0.75), 0);
+        assert_eq!(mass_of(2.0, 0.75), MASSES - 1);
+        let t = generate(SEED, 3.5, Quality::DESKTOP);
+        let mut warmth = [(0.0f32, 0u32); MASSES];
+        for c in &t.clusters {
+            for k in (0..c.mesh.positions.len()).step_by(4) {
+                let [r, _, b, a] = c.mesh.colors[k];
+                assert_eq!(a, 1.0, "warmth is colour, not transparency");
+                let m = mass_of(c.mesh.positions[k][1], 0.75);
+                warmth[m].0 += r - b;
+                warmth[m].1 += 1;
+            }
+        }
+        let used = warmth.iter().filter(|m| m.1 > 0).count();
+        assert!((3..=5).contains(&used), "{used} masses used");
+        let mean = |m: (f32, u32)| m.0 / m.1 as f32;
+        assert!(mean(warmth[MASSES - 1]) > mean(warmth[0]) + 0.05, "top should be warmer than base");
     }
 
     #[test]
