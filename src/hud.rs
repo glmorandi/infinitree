@@ -381,6 +381,7 @@ fn tap(
         return;
     }
     let now = time.elapsed_secs_f64();
+    // Visitors are only watched: tapping one is an ordinary tap, with no reward or reaction.
     let Some(gained) = game.tap(now) else { return };
     game.last_click = time.elapsed_secs();
     chime.write(Chime::Tap);
