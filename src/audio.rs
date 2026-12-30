@@ -21,6 +21,10 @@ const LAYER_PITCHES: [[f32; 5]; 4] = [
     [97.99, 164.81, 261.63, 392.0, 659.25],
     [110.0, 146.83, 329.63, 523.25, 783.99],
 ];
+/// Layers fade in and out over this many seconds.
+const FADE: f32 = 8.0;
+/// Nature-only rest, in seconds, between a layer leaving and the next one entering.
+const REST: (f32, f32) = (20.0, 40.0);
 const TAU: f32 = std::f32::consts::TAU;
 
 #[derive(Resource)]
@@ -39,6 +43,18 @@ pub struct Sounds {
 #[derive(Component)]
 struct Looping {
     is_music: bool,
+    layer: Option<usize>,
+    gain: f32,
+}
+
+/// Which music layer is due, and when it may enter after the stage changes.
+#[derive(Resource)]
+struct Score {
+    stage: usize,
+    next: Option<usize>,
+    audible: Option<usize>,
+    wait: f32,
+    rng: Rng,
 }
 
 #[derive(Component)]
@@ -60,7 +76,7 @@ impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Chime>()
             .add_systems(Startup, setup)
-            .add_systems(Update, (start_loops, play, mix));
+            .add_systems(Update, (start_loops, play, arrange, mix));
     }
 }
 
@@ -181,6 +197,7 @@ fn setup(mut commands: Commands, mut assets: ResMut<Assets<AudioSource>>) {
         next: 0,
         started: false,
     });
+    commands.insert_resource(Score::new(11));
 }
 
 /// Loudness of one channel after the master volume and the mute switch.
@@ -203,11 +220,55 @@ fn start_loops(
         return;
     }
     sounds.started = true;
-    let music = sounds.layers.clone().map(|source| (source, true));
-    for (source, is_music) in music.into_iter().chain([(sounds.nature.clone(), false)]) {
-        // Silent at first; `mix` fades it in.
-        let playback = PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0));
-        commands.spawn((Looping { is_music }, AudioPlayer(source), playback));
+    // Silent at first; `arrange` and `mix` bring them in.
+    let silent = || PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0));
+    for (k, source) in sounds.layers.clone().into_iter().enumerate() {
+        commands.spawn((Looping { is_music: true, layer: Some(k), gain: 0.0 }, AudioPlayer(source), silent()));
+    }
+    commands.spawn((Looping { is_music: false, layer: None, gain: 1.0 }, AudioPlayer(sounds.nature.clone()), silent()));
+}
+
+fn layer_for(stage: usize) -> Option<usize> {
+    (2..=5).contains(&stage).then(|| stage - 2)
+}
+
+impl Score {
+    fn new(seed: u64) -> Self {
+        Self { stage: 0, next: None, audible: None, wait: 0.0, rng: Rng(seed) }
+    }
+
+    /// The layer that is fully audible now. A stage change fades the old layer out, then rests before the new one.
+    fn layers(&mut self, stage: usize, dt: f32) -> Option<usize> {
+        if stage != self.stage {
+            self.stage = stage;
+            self.audible = None;
+            self.next = layer_for(stage);
+            self.wait = FADE + self.rng.range(REST.0, REST.1);
+        }
+        if self.next.is_some() {
+            self.wait -= dt;
+            if self.wait <= 0.0 {
+                self.audible = self.next.take();
+            }
+        }
+        self.audible
+    }
+}
+
+/// Moves a layer's gain toward its target, so every fade takes `FADE` seconds.
+fn ramp(gain: f32, target: f32, dt: f32) -> f32 {
+    let step = dt / FADE;
+    if (target - gain).abs() <= step { target } else { gain + step * (target - gain).signum() }
+}
+
+fn arrange(game: Res<Game>, mut score: ResMut<Score>, time: Res<Time<Real>>, mut loops: Query<&mut Looping>) {
+    let dt = time.delta_secs();
+    let audible = score.layers(game.economy.stage(), dt);
+    for mut looping in &mut loops {
+        if let Some(layer) = looping.layer {
+            let target = if audible == Some(layer) { 1.0 } else { 0.0 };
+            looping.gain = ramp(looping.gain, target, dt);
+        }
     }
 }
 
@@ -254,7 +315,7 @@ fn mix(
     let duck = if menu.screen == Screen::Paused { 0.5 } else { 1.0 };
     for (looping, mut sink) in &mut sinks {
         let channel = if looping.is_music { settings.music } else { settings.ambient };
-        let wanted = level(&game, &settings, channel) * duck;
+        let wanted = level(&game, &settings, channel) * duck * looping.gain;
         let now = sink.volume().to_linear();
         if now != wanted {
             sink.set_volume(Volume::Linear(glide(now, wanted, time.delta_secs())));
@@ -274,6 +335,52 @@ fn glide(now: f32, wanted: f32, dt: f32) -> f32 {
 mod tests {
     use super::*;
     use bevy::input::ButtonState;
+
+    #[test]
+    fn each_stage_from_two_to_five_releases_one_layer() {
+        let released: Vec<_> = (1..=6).map(layer_for).collect();
+        assert_eq!(released, [None, Some(0), Some(1), Some(2), Some(3), None]);
+    }
+
+    #[test]
+    fn a_layer_fades_in_and_out_over_eight_seconds() {
+        let mut gain = 0.0;
+        for _ in 0..7 {
+            gain = ramp(gain, 1.0, 1.0);
+        }
+        assert!((gain - 0.875).abs() < 1e-5, "gain {gain}");
+        assert_eq!(ramp(gain, 1.0, 1.0), 1.0);
+        for _ in 0..8 {
+            gain = ramp(gain, 0.0, 1.0);
+        }
+        assert_eq!(gain, 0.0);
+    }
+
+    /// Seconds of silence, in one-second steps, before a layer is audible, and which layer it is.
+    fn first_heard(score: &mut Score, stage: usize) -> (usize, usize) {
+        (1..=100).find_map(|t| score.layers(stage, 1.0).map(|layer| (t, layer))).expect("a layer enters")
+    }
+
+    #[test]
+    fn a_stage_change_fades_out_then_rests_before_the_next_layer() {
+        let mut score = Score::new(3);
+        score.layers(2, 0.0);
+        let (silence, layer) = first_heard(&mut score, 2);
+        assert_eq!(layer, 0);
+        assert!((28..=48).contains(&silence), "silence {silence}");
+        assert_eq!(score.layers(3, 0.0), None);
+        let (silence, layer) = first_heard(&mut score, 3);
+        assert_eq!(layer, 1);
+        assert!((28..=48).contains(&silence), "silence {silence}");
+    }
+
+    #[test]
+    fn the_last_stage_silences_the_music() {
+        let mut score = Score::new(3);
+        score.layers(5, 0.0);
+        first_heard(&mut score, 5);
+        assert!((0..100).all(|_| score.layers(6, 1.0).is_none()));
+    }
 
     #[test]
     fn layers_last_24_31_37_and_41_seconds() {
