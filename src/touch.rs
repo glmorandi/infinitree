@@ -118,6 +118,11 @@ pub fn room(existing: usize, extra: usize) -> bool {
     existing + extra <= MAX_SPARKS
 }
 
+/// How many of `wanted` new sparks fit under the cap alongside `existing`.
+pub fn fit(existing: usize, wanted: usize) -> usize {
+    wanted.min(MAX_SPARKS.saturating_sub(existing))
+}
+
 /// Whether a touch that strayed `travel` px from where it began still counts as a tap.
 pub fn is_tap(travel: f32) -> bool {
     travel <= DRAG_LIMIT
@@ -325,6 +330,14 @@ mod tests {
     fn sparks_stop_at_the_global_cap() {
         assert!(room(MAX_SPARKS - 10, 10));
         assert!(!room(MAX_SPARKS - 9, 10));
+    }
+
+    #[test]
+    fn a_burst_is_cut_to_the_free_room_under_the_global_cap() {
+        assert_eq!(fit(MAX_SPARKS - 10, 26), 10);
+        assert_eq!(fit(MAX_SPARKS - 100, 144), 100);
+        assert_eq!(fit(MAX_SPARKS, 26), 0);
+        assert_eq!(fit(0, 26), 26);
     }
 
     #[test]
