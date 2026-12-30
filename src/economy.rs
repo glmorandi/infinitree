@@ -17,9 +17,9 @@ const fn src(name: &'static str, stage: usize, output: f64, base_cost: f64) -> S
 pub const UPGRADES: [Source; 6] = [
     Source { name: "Watering can", stage: 1, output: 1.0, base_cost: 12.0, growth: 1.3, max: 30 },
     src("Morning dew", 1, 2.0, 300.0),
-    src("Mycelium", 3, 12.0, 1_080.0),
-    src("Gentle rain", 4, 72.0, 19_440.0),
-    src("Starlight", 5, 432.0, 349_920.0),
+    src("Mycelium", 3, 12.0, 2_160.0),
+    src("Gentle rain", 4, 72.0, 38_880.0),
+    src("Starlight", 5, 432.0, 699_840.0),
     src("Echoes of worlds", 6, 2_592.0, 6_298_560.0),
 ];
 
@@ -357,10 +357,10 @@ mod tests {
     }
 
     #[test]
-    fn a_playthrough_takes_three_to_five_hours_without_droughts() {
+    fn a_playthrough_takes_three_to_six_hours_without_droughts() {
         let runs = scenarios();
         for run in &runs {
-            assert!((180.0..=305.0).contains(&run.minutes), "{runs:?}");
+            assert!((180.0..=360.0).contains(&run.minutes), "{runs:?}");
             assert!(run.longest_wait <= 8 * 60, "{runs:?}");
         }
     }
