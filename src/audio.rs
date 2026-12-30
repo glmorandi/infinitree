@@ -1,6 +1,9 @@
 //! Ambient sound synthesised at start-up, so there are no files to download.
 
 use bevy::audio::Volume;
+use bevy::input::keyboard::KeyboardInput;
+use bevy::input::mouse::MouseButtonInput;
+use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
 
 use crate::Game;
@@ -49,7 +52,7 @@ impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Chime>()
             .add_systems(Startup, setup)
-            .add_systems(Update, (play, mix));
+            .add_systems(Update, (start_loops, play, mix));
     }
 }
 
@@ -177,7 +180,28 @@ fn level(game: &Game, settings: &Settings, channel: u8) -> f32 {
     if game.muted { 0.0 } else { f32::from(settings.master) * f32::from(channel) / 100.0 }
 }
 
-/// Browsers only allow sound after a gesture, so the loops start with the first one.
+/// Browsers only allow sound after a gesture, and not every gesture makes a chime, so any press starts the loops.
+fn start_loops(
+    mut commands: Commands,
+    mut sounds: ResMut<Sounds>,
+    mut keys: MessageReader<KeyboardInput>,
+    mut buttons: MessageReader<MouseButtonInput>,
+    mut touches: MessageReader<TouchInput>,
+) {
+    let key = keys.read().any(|k| k.state.is_pressed());
+    let button = buttons.read().any(|b| b.state.is_pressed());
+    let touch = touches.read().any(|t| t.phase == TouchPhase::Started);
+    if sounds.started || !(key || button || touch) {
+        return;
+    }
+    sounds.started = true;
+    for (source, is_music) in [(sounds.music.clone(), true), (sounds.nature.clone(), false)] {
+        // Silent at first; `mix` fades it in.
+        let playback = PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0));
+        commands.spawn((Looping { is_music }, AudioPlayer(source), playback));
+    }
+}
+
 fn play(
     mut commands: Commands,
     mut sounds: ResMut<Sounds>,
@@ -192,14 +216,6 @@ fn play(
         wanted = wanted.max(Some(*chime));
     }
     let Some(chime) = wanted else { return };
-    if !sounds.started {
-        sounds.started = true;
-        for (source, is_music) in [(sounds.music.clone(), true), (sounds.nature.clone(), false)] {
-            // Silent at first; `mix` fades it in.
-            let playback = PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0));
-            commands.spawn((Looping { is_music }, AudioPlayer(source), playback));
-        }
-    }
     let loud = level(&game, &settings, settings.effects);
     // Fast tapping must not stack into noise.
     if loud == 0.0 || (matches!(chime, Chime::Tap | Chime::Bell) && ringing.iter().count() >= 5) {
@@ -248,6 +264,7 @@ fn glide(now: f32, wanted: f32, dt: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::input::ButtonState;
 
     #[test]
     fn loops_are_audible_and_seamless_without_clipping() {
@@ -256,6 +273,44 @@ mod tests {
             assert!((0.05..1.0).contains(&peak), "peak {peak}");
             assert!((a[0] - a[a.len() - 1]).abs() < 0.05);
         }
+    }
+
+    fn gesture_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<AudioSource>>()
+            .add_message::<KeyboardInput>()
+            .add_message::<MouseButtonInput>()
+            .add_message::<TouchInput>()
+            .add_systems(Startup, setup)
+            .add_systems(Update, start_loops);
+        app.update();
+        app
+    }
+
+    fn loop_count(app: &mut App) -> usize {
+        let world = app.world_mut();
+        world.query::<&Looping>().iter(world).count()
+    }
+
+    #[test]
+    fn a_press_starts_the_loops_once_even_without_a_chime() {
+        let mut app = gesture_app();
+        assert_eq!(loop_count(&mut app), 0);
+        app.world_mut().write_message(MouseButtonInput { button: MouseButton::Left, state: ButtonState::Pressed, window: Entity::PLACEHOLDER });
+        app.update();
+        assert_eq!(loop_count(&mut app), 2);
+        app.world_mut().write_message(MouseButtonInput { button: MouseButton::Left, state: ButtonState::Pressed, window: Entity::PLACEHOLDER });
+        app.update();
+        assert_eq!(loop_count(&mut app), 2);
+    }
+
+    #[test]
+    fn a_touch_starts_the_loops() {
+        let mut app = gesture_app();
+        app.world_mut().write_message(TouchInput { phase: TouchPhase::Started, position: Vec2::ZERO, window: Entity::PLACEHOLDER, force: None, id: 1 });
+        app.update();
+        assert_eq!(loop_count(&mut app), 2);
     }
 
     #[test]
