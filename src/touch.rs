@@ -1,10 +1,12 @@
 //! Things in the world that answer a touch. Every touch earns the same Essence and sound;
 //! a target only adds a short reaction on top.
 
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
+use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
 
 use crate::settings::Settings;
@@ -136,12 +138,42 @@ pub fn settle(yaw: f32, dt: f32) -> f32 {
     yaw * 0.5f32.powf(dt / SWING_HALF_LIFE)
 }
 
-/// The touch in progress on the tree: where it began, how far it has strayed, and whether a finger is down.
+/// One touch in progress on the tree: where it began and how far it has strayed.
+struct Gesture {
+    origin: Vec2,
+    travel: f32,
+}
+
+/// The touches in progress on the tree, one per pointer, so that each finger or mouse counts on its own.
 #[derive(Resource, Default)]
-pub struct Gesture {
-    pub origin: Vec2,
-    pub travel: f32,
-    pub down: bool,
+pub struct Gestures {
+    active: HashMap<PointerId, Gesture>,
+}
+
+impl Gestures {
+    pub fn press(&mut self, pointer: PointerId, origin: Vec2) {
+        self.active.insert(pointer, Gesture { origin, travel: 0.0 });
+    }
+
+    pub fn drag(&mut self, pointer: PointerId, travel: f32) {
+        if let Some(gesture) = self.active.get_mut(&pointer) {
+            gesture.travel = gesture.travel.max(travel);
+        }
+    }
+
+    /// Ends the touch of `pointer`; returns where it began if it was a tap.
+    pub fn release(&mut self, pointer: PointerId) -> Option<Vec2> {
+        self.active.remove(&pointer).filter(|gesture| is_tap(gesture.travel)).map(|gesture| gesture.origin)
+    }
+
+    /// Drops the touch of `pointer` without counting it as a tap.
+    pub fn cancel(&mut self, pointer: PointerId) {
+        self.active.remove(&pointer);
+    }
+
+    pub fn any_down(&self) -> bool {
+        !self.active.is_empty()
+    }
 }
 
 /// The camera's turn from dragging in admire mode, in radians; zero when at rest.
@@ -320,6 +352,39 @@ mod tests {
         assert!((swing_after(0.0, 10_000.0) + limit).abs() < 1e-6);
         assert!((swing_after(0.0, -10_000.0) - limit).abs() < 1e-6);
         assert!((swing_after(limit, -50.0) - limit).abs() < 1e-6);
+    }
+
+    #[test]
+    fn each_pointer_counts_as_its_own_tap_when_releases_interleave() {
+        let (first, second) = (PointerId::Touch(1), PointerId::Touch(2));
+        let mut gestures = Gestures::default();
+        gestures.press(first, Vec2::new(10.0, 10.0));
+        gestures.press(second, Vec2::new(200.0, 40.0));
+        assert_eq!(gestures.release(first), Some(Vec2::new(10.0, 10.0)));
+        assert_eq!(gestures.release(second), Some(Vec2::new(200.0, 40.0)));
+    }
+
+    #[test]
+    fn a_drag_of_one_pointer_does_not_spoil_the_tap_of_another() {
+        let (first, second) = (PointerId::Touch(1), PointerId::Touch(2));
+        let mut gestures = Gestures::default();
+        gestures.press(first, Vec2::new(10.0, 10.0));
+        gestures.press(second, Vec2::new(200.0, 40.0));
+        gestures.drag(first, 25.0);
+        assert_eq!(gestures.release(first), None);
+        assert_eq!(gestures.release(second), Some(Vec2::new(200.0, 40.0)));
+    }
+
+    #[test]
+    fn a_cancelled_pointer_leaves_the_others_touch_alone() {
+        let (first, second) = (PointerId::Touch(1), PointerId::Touch(2));
+        let mut gestures = Gestures::default();
+        gestures.press(first, Vec2::new(10.0, 10.0));
+        gestures.press(second, Vec2::new(200.0, 40.0));
+        gestures.cancel(first);
+        assert!(gestures.any_down());
+        assert_eq!(gestures.release(second), Some(Vec2::new(200.0, 40.0)));
+        assert!(!gestures.any_down());
     }
 
     #[test]
