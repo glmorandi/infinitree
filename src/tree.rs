@@ -403,7 +403,9 @@ pub fn generate(seed: u64, growth: f64, quality: Quality) -> Tree {
         // Golden-ratio spacing keeps branches spread out whatever their birth order.
         let t = 0.3 + 0.68 * ((i as f32 + 1.0) * 0.618_034).fract();
         b.tree.clusters[i].pivot = trunk.at(t).0;
-        b.branch(&trunk, t, child_seed(seed, i), 1, 0.25 + i as f32 * 0.12, i);
+        // The sprout's second bough waits, and catches up by the first stage.
+        let late = if i == 1 { 0.3 * (1.0 - smooth((g - 0.5) / 0.5)) } else { 0.0 };
+        b.branch(&trunk, t, child_seed(seed, i), 1, 0.25 + i as f32 * 0.12 + late, i);
     }
 
     // The sprout's two first leaves ride the tip and become ordinary foliage later.
@@ -420,7 +422,8 @@ pub fn generate(seed: u64, growth: f64, quality: Quality) -> Tree {
         }
         b.tree.leaf_count += 1;
     }
-    let crown = (g * 70.0) as usize;
+    // The crown fills in with the sprout's own growth, so the first stage stays sparse.
+    let crown = (g * 70.0 * smooth(g)) as usize;
     b.foliage(&trunk_top(&trunk), crown.min(220), PRIMARIES, Vec3::Y * 0.75, child_seed(seed, 99));
 
     // Roots
@@ -472,6 +475,17 @@ mod tests {
     fn a_sprout_has_two_leaves_and_no_branches() {
         let t = generate(SEED, 0.0, Quality::DESKTOP);
         assert_eq!((t.branch_count, t.leaf_count), (0, 2));
+    }
+
+    #[test]
+    fn a_sprout_has_only_a_few_crown_leaves_at_a_quarter_growth() {
+        let t = generate(SEED, 0.25, Quality::DESKTOP);
+        assert!(t.leaf_count < 20, "{} leaves", t.leaf_count);
+    }
+
+    #[test]
+    fn the_second_bough_waits_while_the_tree_is_a_sprout() {
+        assert_eq!(generate(SEED, 0.5, Quality::DESKTOP).branch_count, 2);
     }
 
     #[test]
