@@ -41,6 +41,12 @@ struct ContactShade;
 #[derive(Component)]
 struct Soil;
 
+/// A near pebble: its transform at the soil floor, grown with the soil radius each frame.
+#[derive(Component)]
+struct Pebble {
+    at_floor: Transform,
+}
+
 #[derive(Component)]
 struct Land;
 
@@ -65,6 +71,22 @@ const CONTACT_SHADE_Y: f32 = 0.026;
 
 fn soil_radius(foot: f32, h: f32) -> f32 {
     foot.min(SOIL_CEILING * h).max(SOIL_FLOOR)
+}
+
+fn current_soil_radius(shown: f32) -> f32 {
+    let h = by_stage(DISPLAY_HEIGHT, shown);
+    soil_radius(tree::foot_radius(shown) * h, h)
+}
+
+/// Moves a pebble out with the soil: position and size grow by the radius's share of the floor.
+fn pebble_transform(at_floor: &Transform, radius: f32) -> Transform {
+    let k = radius / SOIL_FLOOR;
+    let xz = Vec2::new(at_floor.translation.x, at_floor.translation.z) * k;
+    Transform {
+        translation: Vec3::new(xz.x, ground_height(xz.length()), xz.y),
+        rotation: at_floor.rotation,
+        scale: at_floor.scale * k,
+    }
 }
 
 #[derive(Component)]
@@ -129,7 +151,7 @@ impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Swing>().add_systems(Startup, setup).add_systems(
             Update,
-            (graphics, ease, rebuild_tree, scale_tree, scale_soil, camera, sky, island, glow, reveal, sway, drift).chain(),
+            (graphics, ease, rebuild_tree, scale_tree, scale_soil, scale_pebbles, camera, sky, island, glow, reveal, sway, drift).chain(),
         );
     }
 }
@@ -486,14 +508,16 @@ fn setup(
         let r = if i < 9 { rng.range(0.22, 0.8) } else { rng.range(2.0, 18.0) };
         let a = if i < 9 { cluster + rng.range(-0.5, 0.5) } else { rng.range(0.0, std::f32::consts::TAU) };
         let s = if i < 9 { rng.range(0.015, 0.05) } else { rng.range(0.1, 0.45) };
-        commands.spawn((
-            Mesh3d(pebble.clone()),
-            MeshMaterial3d(stone.clone()),
-            Transform::from_xyz(r * a.cos(), ground_height(r), r * a.sin())
-                .with_scale(Vec3::new(s, s * 0.6, s * rng.range(0.7, 1.3)))
-                .with_rotation(Quat::from_rotation_y(a)),
-            ChildOf(land),
-        ));
+        let transform = Transform::from_xyz(r * a.cos(), ground_height(r), r * a.sin())
+            .with_scale(Vec3::new(s, s * 0.6, s * rng.range(0.7, 1.3)))
+            .with_rotation(Quat::from_rotation_y(a));
+        let mut entity = commands.spawn((Mesh3d(pebble.clone()), MeshMaterial3d(stone.clone()), transform));
+        // The near pebbles sit in world space, not under Land, so they keep their place as the soil grows.
+        if i < 9 {
+            entity.insert(Pebble { at_floor: transform });
+        } else {
+            entity.insert(ChildOf(land));
+        }
     }
 
     // Drifting motes of light.
@@ -748,9 +772,15 @@ fn sprout_closeness(g: f32) -> f32 {
 }
 
 fn scale_soil(look: Res<Look>, mut soil: Single<&mut Transform, With<Soil>>) {
-    let h = by_stage(DISPLAY_HEIGHT, look.shown);
-    let radius = soil_radius(tree::foot_radius(look.shown) * h, h);
+    let radius = current_soil_radius(look.shown);
     soil.scale = Vec3::new(radius, 1.0, radius);
+}
+
+fn scale_pebbles(look: Res<Look>, mut pebbles: Query<(&Pebble, &mut Transform)>) {
+    let radius = current_soil_radius(look.shown);
+    for (pebble, mut transform) in &mut pebbles {
+        *transform = pebble_transform(&pebble.at_floor, radius);
+    }
 }
 
 fn camera(
@@ -1010,6 +1040,17 @@ mod tests {
         let h = by_stage(DISPLAY_HEIGHT, 6.0);
         let foot = tree::foot_radius(6.0) * h;
         assert!((soil_radius(foot, h) - foot).abs() < 1e-6, "foot {foot}");
+    }
+
+    #[test]
+    fn the_near_pebbles_grow_with_the_soil_radius() {
+        let at_floor = Transform::from_xyz(0.5, 0.0, 0.0).with_scale(Vec3::splat(0.04));
+        let start = pebble_transform(&at_floor, SOIL_FLOOR);
+        assert!(start.translation.distance(at_floor.translation) < 1e-6, "broto: mesma posição de antes");
+        assert!(start.scale.distance(at_floor.scale) < 1e-6, "broto: mesmo tamanho de antes");
+        let grown = pebble_transform(&at_floor, SOIL_FLOOR * 2.0);
+        assert!((grown.translation.x - 1.0).abs() < 1e-6, "{}", grown.translation);
+        assert!((grown.scale.x - 0.08).abs() < 1e-6, "{}", grown.scale);
     }
 
     #[test]
