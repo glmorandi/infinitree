@@ -166,13 +166,22 @@ fn sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: 
     commands.spawn((Zenith, Mesh3d(meshes.add(dome())), MeshMaterial3d(zenith), Transform::default(), NotShadowCaster));
 
     let sun = materials.add(unlit(Color::linear_rgb(9.0, 6.5, 3.5)));
-    commands.spawn((
-        Sun,
-        Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(3).unwrap())),
-        MeshMaterial3d(sun),
-        Transform::from_xyz(48.0, 58.0, -190.0).with_scale(Vec3::splat(6.0)),
-        NotShadowCaster,
-    ));
+    // Behind the disc and scaled with it, so the halo fades out with the sun.
+    let halo = materials.add(StandardMaterial { alpha_mode: AlphaMode::Blend, ..unlit(Color::linear_rgba(1.0, 0.8, 0.5, 0.07)) });
+    commands
+        .spawn((
+            Sun,
+            Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(3).unwrap())),
+            MeshMaterial3d(sun),
+            Transform::from_xyz(48.0, 58.0, -190.0).with_scale(Vec3::splat(6.0)),
+            NotShadowCaster,
+        ))
+        .with_child((
+            Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap())),
+            MeshMaterial3d(halo),
+            Transform::from_xyz(0.0, 0.0, -3.0).with_scale(Vec3::splat(1.7)),
+            NotShadowCaster,
+        ));
 
     // Two ridges; the farther one fades more into the sky.
     for (radius, height, haze, seed) in [(96.0, 15.0, 0.45, 31), (125.0, 28.0, 0.72, 32)] {
