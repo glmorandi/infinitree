@@ -13,6 +13,7 @@ The player clicks to nurture the tree and buys upgrades until it mostly grows by
 6. Helpers are one-off purchases, offered one at a time in a fixed order once their stage is reached. Each multiplies income and appears in the world.
 7. An upgrade or helper appears in the shop once lifetime Essence nears its price (80% for the watering can, 30% for the rest).
 8. Away time (page closed or tab hidden) is credited at the passive rate, up to the cap. Clicks are never simulated.
+9. Each source shows a piece in the world at levels 1, 10, 25 and 60. The watering can drops a sprinkle at each lifetime mark: 640K Essence, then 1.25 times more each time, up to 46 sprinkles. In the three simulated playthroughs no stretch from stage 3 to the ending goes more than 12 minutes without a visible milestone (unit tested).
 
 ## Numbers
 All [ASSUMPTION], fitted with a simulation of a player buying the best value, not yet playtested.
