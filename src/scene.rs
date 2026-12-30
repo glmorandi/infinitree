@@ -73,6 +73,8 @@ struct Bumps(Vec<(Handle<StandardMaterial>, Handle<Image>)>);
 
 /// Island radius as a share of the meadow.
 const ISLAND: f32 = 0.17;
+/// Radius of the meadow before the island shrinks it.
+const MEADOW_RADIUS: f32 = 120.0;
 
 /// Soil radius is the trunk foot, held between a floor of 0,24 and a ceiling of 0,25 of the tree height.
 /// The ceiling applies from stage 2 and also holds at stage 3 (decided in ticket 15).
@@ -92,9 +94,10 @@ fn current_soil_radius(shown: f32) -> f32 {
 }
 
 /// Moves a pebble out with the soil: position and size grow by the radius's share of the floor.
-fn pebble_transform(at_floor: &Transform, radius: f32) -> Transform {
+/// The position stops at the island rim, so no pebble ends up past the meadow.
+fn pebble_transform(at_floor: &Transform, radius: f32, rim: f32) -> Transform {
     let k = radius / SOIL_FLOOR;
-    let xz = Vec2::new(at_floor.translation.x, at_floor.translation.z) * k;
+    let xz = (Vec2::new(at_floor.translation.x, at_floor.translation.z) * k).clamp_length_max(rim);
     Transform {
         translation: Vec3::new(xz.x, ground_height(xz.length()), xz.y),
         rotation: at_floor.rotation,
@@ -188,6 +191,8 @@ fn linear(c: [u8; 3]) -> [f32; 4] {
     Color::srgb_u8(c[0], c[1], c[2]).to_linear().to_f32_array()
 }
 
+const GRASS: [[u8; 3]; 4] = [[96, 146, 56], [134, 168, 64], [74, 124, 58], [160, 162, 74]];
+
 /// Soil dome, unit radius in X and Z so only the radius scales. Its lumpy rim and moss patches hide the edge.
 fn soil() -> Mesh {
     const RINGS: u32 = 10;
@@ -228,8 +233,14 @@ fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palet
     let mut rng = Rng(seed);
     let mut d = MeshData::default();
     for _ in 0..count {
-        let r = inner + radius * rng.next();
-        let a = rng.range(0.0, std::f32::consts::TAU);
+        let (r, a) = loop {
+            let r = inner + radius * rng.next();
+            let a = rng.range(0.0, std::f32::consts::TAU);
+            // Flowers stay evenly scattered; grass thins out on the bare soil between the patches.
+            if head || rng.next() < tuft_density(r * a.cos(), r * a.sin()) {
+                break (r, a);
+            }
+        };
         let base = Vec3::new(r * a.cos(), ground_height(r), r * a.sin());
         let h = height * rng.range(0.5, 1.4);
         let color = linear(palette[(rng.next() * palette.len() as f32) as usize % palette.len()]);
@@ -256,13 +267,15 @@ fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palet
                 d.indices.extend([n, n + 1 + k, n + 1 + (k + 1) % 10]);
             }
         } else {
-            let tint = |k: f32, free: f32| [color[0] * k, color[1] * k, color[2] * k, free];
+            let ground = linear(meadow(base.x, base.z));
+            // Halfway to the soil green, so the tips read less yellow.
+            let tip = [0, 1, 2].map(|i| (color[i] + ground[i]) * 0.65);
             let across = side.cross(Vec3::Y);
             for (k, (shift, bend)) in [(Vec3::ZERO, Vec3::ZERO), (side * 2.5, side * 4.0 - across * 2.0), (across * 2.5 - side, across * 3.0 - side * 3.0)].into_iter().enumerate() {
                 let tall = 1.0 - k as f32 * 0.2;
-                vertex(base + shift - side, tint(0.62, 0.0));
-                vertex(base + shift + side, tint(0.62, 0.0));
-                vertex(base + shift + bend + lean * tall, tint(1.3, 1.0));
+                vertex(base + shift - side, [ground[0], ground[1], ground[2], 0.0]);
+                vertex(base + shift + side, [ground[0], ground[1], ground[2], 0.0]);
+                vertex(base + shift + bend + lean * tall, [tip[0], tip[1], tip[2], 1.0]);
                 let m = n + 3 * k as u32;
                 d.indices.extend([m, m + 1, m + 2]);
             }
@@ -277,12 +290,22 @@ fn ground_height(r: f32) -> f32 {
     t * t * 7.0
 }
 
-/// The colour of the meadow at a point, in sRGB bytes.
-fn meadow(x: f32, z: f32) -> [u8; 3] {
-    // Broad patches by position: per-vertex noise on a polar grid streaks into rays.
-    let patch = (x * 0.31).sin() * (z * 0.27).cos() + (x * 0.09 + z * 0.13).sin();
+/// Broad lush and dry patches by position: per-vertex noise on a polar grid streaks into rays.
+fn patch(x: f32, z: f32) -> (f32, f32) {
+    let lush = (x * 0.31).sin() * (z * 0.27).cos() + (x * 0.09 + z * 0.13).sin();
     let dry = ((x * 0.47 + z * 0.21).sin() * (z * 0.39 - x * 0.12).sin()).max(0.0);
-    [(66.0 + patch * 4.0 + dry * 6.0) as u8, (106.0 + patch * 4.0 + dry * 4.0) as u8, (64.0 + dry * 4.0) as u8]
+    (lush, dry)
+}
+
+/// The colour of the meadow at a point, in sRGB bytes. The ground and the base of every blade share it.
+fn meadow(x: f32, z: f32) -> [u8; 3] {
+    let (lush, dry) = patch(x, z);
+    [(66.0 + lush * 4.0 + dry * 6.0) as u8, (106.0 + lush * 4.0 + dry * 4.0) as u8, (64.0 + dry * 4.0) as u8]
+}
+
+/// Chance that a grass tuft grows here: thick on the lush patches, sparse on the bare soil.
+fn tuft_density(x: f32, z: f32) -> f32 {
+    (0.5 + 0.25 * patch(x, z).0).clamp(0.15, 1.0)
 }
 
 fn ground() -> Mesh {
@@ -291,13 +314,12 @@ fn ground() -> Mesh {
     let mut rng = Rng(11);
     let mut d = MeshData::default();
     for ring in 0..=RINGS {
-        let r = (ring as f32 / RINGS as f32).powf(1.7) * 120.0;
+        let r = (ring as f32 / RINGS as f32).powf(1.7) * MEADOW_RADIUS;
         for s in 0..SIDES {
             let a = s as f32 / SIDES as f32 * std::f32::consts::TAU;
             let wobble = if ring > 20 { rng.range(-0.8, 0.8) } else { 0.0 };
             d.positions.push([r * a.cos(), ground_height(r) + wobble, r * a.sin()]);
             d.normals.push([0.0, 1.0, 0.0]);
-            // Broad patches by position: per-vertex noise on a polar grid streaks into rays.
             let (x, z) = (r * a.cos(), r * a.sin());
             d.colors.push(linear(meadow(x, z)));
             d.uvs.push([x / 1.7, z / 1.7]);
@@ -433,7 +455,7 @@ fn setup(
             ..default()
         },
         CascadeShadowConfigBuilder { num_cascades: 1, maximum_distance: 80.0, first_cascade_far_bound: 80.0, ..default() }.build(),
-        Transform::from_xyz(5.0, 7.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(5.2, 6.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.spawn((TreeRoot, Touchable { kind: Kind::Canopy, at: Vec3::new(0.0, 0.65, 0.0), reach: 0.4 }, Transform::default(), Visibility::default()));
     let land = commands.spawn((Land, Transform::default(), Visibility::default())).id();
@@ -472,7 +494,6 @@ fn setup(
     ));
 
     let detail = if game.mobile { 3 } else { 1 };
-    let grass = [[96, 146, 56], [134, 168, 64], [74, 124, 58], [160, 162, 74]];
     let mut layer = |mesh: Mesh, from: f32| {
         commands.spawn((
             Mesh3d(meshes.add(mesh)),
@@ -483,11 +504,11 @@ fn setup(
             ChildOf(land),
         ));
     };
-    layer(scatter(1_100 / detail, 0.28, 4.0, 0.045, 0.004, &grass, false, 1), 0.0);
-    layer(scatter(3_500 / detail, 2.2, 28.0, 0.11, 0.015, &grass, false, 2), 0.0);
+    layer(scatter(1_100 / detail, 0.28, 4.0, 0.045, 0.005, &GRASS, false, 1), 0.0);
+    layer(scatter(3_500 / detail, 2.2, 28.0, 0.11, 0.019, &GRASS, false, 2), 0.0);
     let tufts = commands
         .spawn((
-            Mesh3d(meshes.add(scatter(3_000 / detail, 2.2, 20.0, 0.11, 0.015, &grass, false, 6))),
+            Mesh3d(meshes.add(scatter(3_000 / detail, 2.2, 20.0, 0.11, 0.019, &GRASS, false, 6))),
             MeshMaterial3d(soft.clone()),
             NotShadowCaster,
         ))
@@ -793,8 +814,9 @@ fn scale_soil(look: Res<Look>, mut soil: Single<&mut Transform, With<Soil>>) {
 
 fn scale_pebbles(look: Res<Look>, mut pebbles: Query<(&Pebble, &mut Transform)>) {
     let radius = current_soil_radius(look.shown);
+    let rim = MEADOW_RADIUS * island_scale(look.shown);
     for (pebble, mut transform) in &mut pebbles {
-        *transform = pebble_transform(&pebble.at_floor, radius);
+        *transform = pebble_transform(&pebble.at_floor, radius, rim);
     }
 }
 
@@ -877,9 +899,13 @@ fn sky(
     ambient.brightness = by_stage([750.0, 700.0, 700.0, 700.0, 750.0, 520.0, 600.0], g);
 }
 
+fn island_scale(shown: f32) -> f32 {
+    let k = ((shown - 3.0) / 1.0).clamp(0.0, 1.0);
+    1.0 + (ISLAND - 1.0) * k * k * (3.0 - 2.0 * k)
+}
+
 fn island(look: Res<Look>, mut land: Single<&mut Transform, With<Land>>) {
-    let k = ((look.shown - 3.0) / 1.0).clamp(0.0, 1.0);
-    let s = 1.0 + (ISLAND - 1.0) * k * k * (3.0 - 2.0 * k);
+    let s = island_scale(look.shown);
     // Hills flatten with the island, so its rim stays level with the rock.
     land.scale = Vec3::new(s, s * s, s);
 }
@@ -1069,6 +1095,71 @@ mod tests {
         }
     }
 
+    fn corners(mesh: &Mesh) -> (Vec<[f32; 3]>, Vec<[f32; 4]>) {
+        let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).expect("positions").to_vec();
+        let Some(bevy::mesh::VertexAttributeValues::Float32x4(colours)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else {
+            panic!("vertex colours");
+        };
+        (positions, colours.clone())
+    }
+
+    #[test]
+    fn each_blade_starts_in_the_colour_of_the_ground_under_it() {
+        let (positions, colours) = corners(&scatter(40, 2.2, 20.0, 0.11, 0.015, &GRASS, false, 6));
+        for blade in 0..40 {
+            let v = blade * 9;
+            let base = (Vec3::from(positions[v]) + Vec3::from(positions[v + 1])) / 2.0;
+            let ground = linear(meadow(base.x, base.z));
+            for i in [0, 1, 3, 4, 6, 7] {
+                assert_eq!(&colours[v + i][..3], &ground[..3], "blade {blade}, vertex {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn tufts_gather_where_the_soil_is_lush() {
+        let count = 4_000;
+        let (positions, _) = corners(&scatter(count, 2.2, 20.0, 0.11, 0.015, &GRASS, false, 6));
+        let mean = |values: &[f32]| values.iter().sum::<f32>() / values.len() as f32;
+        let bases: Vec<f32> = (0..count)
+            .map(|blade| {
+                let v = blade * 9;
+                let base = (Vec3::from(positions[v]) + Vec3::from(positions[v + 1])) / 2.0;
+                tuft_density(base.x, base.z)
+            })
+            .collect();
+        let even: Vec<f32> = (0..200)
+            .flat_map(|i| (0..200).map(move |j| (2.2 + 20.0 * (i as f32 + 0.5) / 200.0, std::f32::consts::TAU * (j as f32 + 0.5) / 200.0)))
+            .map(|(r, a)| tuft_density(r * a.cos(), r * a.sin()))
+            .collect();
+        assert!(mean(&bases) > mean(&even) * 1.1, "tufts {} against an even {}", mean(&bases), mean(&even));
+    }
+
+    #[test]
+    fn a_blade_stays_three_flat_triangles_with_its_base_held_to_the_soil() {
+        let count = 40;
+        let mesh = scatter(count, 2.2, 20.0, 0.11, 0.015, &GRASS, false, 6);
+        assert_eq!(mesh.count_vertices(), count * 9, "no vertex beyond the three triangles");
+        assert_eq!(mesh.indices().map(|i| i.len()), Some(count * 9));
+        let (_, colours) = corners(&mesh);
+        for blade in 0..count {
+            for k in 0..3 {
+                let v = blade * 9 + k * 3;
+                assert_eq!(colours[v][3], 0.0, "blade {blade}, triangle {k}: base is held");
+                assert_eq!(colours[v + 1][3], 0.0, "blade {blade}, triangle {k}: base is held");
+                assert_eq!(colours[v + 2][3], 1.0, "blade {blade}, triangle {k}: tip moves in the wind");
+            }
+        }
+    }
+
+    #[test]
+    fn the_ground_is_painted_by_the_same_soil_as_the_blades() {
+        let (positions, colours) = corners(&ground());
+        for (p, c) in positions.iter().zip(&colours) {
+            assert_eq!(*c, linear(meadow(p[0], p[2])), "at {p:?}");
+        }
+    }
+
     #[test]
     fn the_soil_keeps_its_floor_at_the_sprout_and_its_ceiling_from_stage_two() {
         assert_eq!(soil_radius(0.0066, 0.55), 0.24, "broto: o piso vale mesmo com teto menor");
@@ -1086,12 +1177,20 @@ mod tests {
     #[test]
     fn the_near_pebbles_grow_with_the_soil_radius() {
         let at_floor = Transform::from_xyz(0.5, 0.0, 0.0).with_scale(Vec3::splat(0.04));
-        let start = pebble_transform(&at_floor, SOIL_FLOOR);
+        let start = pebble_transform(&at_floor, SOIL_FLOOR, f32::INFINITY);
         assert!(start.translation.distance(at_floor.translation) < 1e-6, "broto: mesma posição de antes");
         assert!(start.scale.distance(at_floor.scale) < 1e-6, "broto: mesmo tamanho de antes");
-        let grown = pebble_transform(&at_floor, SOIL_FLOOR * 2.0);
+        let grown = pebble_transform(&at_floor, SOIL_FLOOR * 2.0, f32::INFINITY);
         assert!((grown.translation.x - 1.0).abs() < 1e-6, "{}", grown.translation);
         assert!((grown.scale.x - 0.08).abs() < 1e-6, "{}", grown.scale);
+    }
+
+    #[test]
+    fn the_near_pebbles_stay_inside_the_island_at_the_final_stage() {
+        let rim = MEADOW_RADIUS * island_scale(6.0);
+        let far_out = Transform::from_xyz(0.8, 0.0, 0.0).with_scale(Vec3::splat(0.05));
+        let placed = pebble_transform(&far_out, current_soil_radius(6.0), rim);
+        assert!(placed.translation.xz().length() <= rim + 1e-4, "{} > {rim}", placed.translation.xz().length());
     }
 
     #[test]
