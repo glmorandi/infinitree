@@ -37,6 +37,11 @@ pub fn shadow_reach(away: f32, h: f32) -> f32 {
     away + h * CROWN_REACH
 }
 
+/// The blot anchors the tree only where the sun casts no shadow.
+fn contact_shade_shown(settings: &Settings) -> bool {
+    !settings.shadows
+}
+
 #[derive(Component)]
 struct TreeRoot;
 
@@ -552,6 +557,7 @@ fn graphics(
     camera: Single<Entity, With<Camera3d>>,
     mut sun: Single<&mut DirectionalLight>,
     mut extras: Query<&mut Visibility, With<Extra>>,
+    mut shade: Single<&mut Visibility, (With<ContactShade>, Without<Extra>)>,
     device: Res<settings::Device>,
     mut detailed: Local<Option<bool>>,
 ) {
@@ -560,6 +566,7 @@ fn graphics(
     }
     let low = settings.level == settings::Quality::Low;
     sun.shadow_maps_enabled = settings.shadows;
+    **shade = if contact_shade_shown(&settings) { Visibility::Inherited } else { Visibility::Hidden };
     commands.entity(*camera).insert((
         if settings.smooth_edges(*device) { Msaa::Sample4 } else { Msaa::Off },
         Bloom { intensity: if low { 0.0 } else { 0.12 }, ..Bloom::NATURAL },
@@ -895,6 +902,14 @@ mod tests {
         assert_eq!(shadow_reach(10.0, 20.0), 20.0, "trunk at 10, half the tree of 20 behind it");
         assert!(shadow_reach(120.0, 30.0) > 120.0, "a camera far away must still reach the trunk");
         assert!(shadow_reach(82.7, 25.0) > shadow_reach(63.2, 20.0), "stepping back extends the reach");
+    }
+
+    #[test]
+    fn the_contact_blot_shows_only_where_the_sun_casts_no_shadow() {
+        let low = Settings::decode("quality=0", settings::Device::DESKTOP);
+        let high = Settings::decode("quality=2", settings::Device::DESKTOP);
+        assert!(contact_shade_shown(&low), "Low has no sun shadow, so the blot anchors the tree");
+        assert!(!contact_shade_shown(&high), "High casts the trunk shadow and hides the blot");
     }
 
     #[test]
