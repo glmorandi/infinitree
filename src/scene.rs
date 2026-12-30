@@ -129,6 +129,8 @@ fn linear(c: [u8; 3]) -> [f32; 4] {
     Color::srgb_u8(c[0], c[1], c[2]).to_linear().to_f32_array()
 }
 
+const GRASS: [[u8; 3]; 4] = [[96, 146, 56], [134, 168, 64], [74, 124, 58], [160, 162, 74]];
+
 /// Thin triangles scattered on a disc: grass blades, or small flower heads.
 #[allow(clippy::too_many_arguments)]
 fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palette: &[[u8; 3]], head: bool, seed: u64) -> Mesh {
@@ -164,11 +166,12 @@ fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palet
             }
         } else {
             let tint = |k: f32, free: f32| [color[0] * k, color[1] * k, color[2] * k, free];
+            let ground = linear(soil(base.x, base.z));
             let across = side.cross(Vec3::Y);
             for (k, (shift, bend)) in [(Vec3::ZERO, Vec3::ZERO), (side * 2.5, side * 4.0 - across * 2.0), (across * 2.5 - side, across * 3.0 - side * 3.0)].into_iter().enumerate() {
                 let tall = 1.0 - k as f32 * 0.2;
-                vertex(base + shift - side, tint(0.62, 0.0));
-                vertex(base + shift + side, tint(0.62, 0.0));
+                vertex(base + shift - side, [ground[0], ground[1], ground[2], 0.0]);
+                vertex(base + shift + side, [ground[0], ground[1], ground[2], 0.0]);
                 vertex(base + shift + bend + lean * tall, tint(1.3, 1.0));
                 let m = n + 3 * k as u32;
                 d.indices.extend([m, m + 1, m + 2]);
@@ -184,6 +187,19 @@ fn ground_height(r: f32) -> f32 {
     t * t * 7.0
 }
 
+/// Broad lush and dry patches by position: per-vertex noise on a polar grid streaks into rays.
+fn patch(x: f32, z: f32) -> (f32, f32) {
+    let lush = (x * 0.31).sin() * (z * 0.27).cos() + (x * 0.09 + z * 0.13).sin();
+    let dry = ((x * 0.47 + z * 0.21).sin() * (z * 0.39 - x * 0.12).sin()).max(0.0);
+    (lush, dry)
+}
+
+/// Soil colour, shared by the ground and the base of every blade growing from it.
+fn soil(x: f32, z: f32) -> [u8; 3] {
+    let (lush, dry) = patch(x, z);
+    [(80.0 + lush * 9.0 + dry * 30.0) as u8, (122.0 + lush * 9.0 + dry * 6.0) as u8, (52.0 + dry * 8.0) as u8]
+}
+
 fn ground() -> Mesh {
     const RINGS: u32 = 40;
     const SIDES: u32 = 72;
@@ -196,12 +212,8 @@ fn ground() -> Mesh {
             let wobble = if ring > 20 { rng.range(-0.8, 0.8) } else { 0.0 };
             d.positions.push([r * a.cos(), ground_height(r) + wobble, r * a.sin()]);
             d.normals.push([0.0, 1.0, 0.0]);
-            // Broad patches by position: per-vertex noise on a polar grid streaks into rays.
             let (x, z) = (r * a.cos(), r * a.sin());
-            let patch = (x * 0.31).sin() * (z * 0.27).cos() + (x * 0.09 + z * 0.13).sin();
-            let dry = ((x * 0.47 + z * 0.21).sin() * (z * 0.39 - x * 0.12).sin()).max(0.0);
-            let green = [(80.0 + patch * 9.0 + dry * 30.0) as u8, (122.0 + patch * 9.0 + dry * 6.0) as u8, (52.0 + dry * 8.0) as u8];
-            d.colors.push(linear(green));
+            d.colors.push(linear(soil(x, z)));
             d.uvs.push([x / 1.7, z / 1.7]);
             d.tangents.push([1.0, 0.0, 0.0, -1.0]);
         }
@@ -374,7 +386,6 @@ fn setup(
     ));
 
     let detail = if game.mobile { 3 } else { 1 };
-    let grass = [[96, 146, 56], [134, 168, 64], [74, 124, 58], [160, 162, 74]];
     let mut layer = |mesh: Mesh, from: f32| {
         commands.spawn((
             Mesh3d(meshes.add(mesh)),
@@ -385,11 +396,11 @@ fn setup(
             ChildOf(land),
         ));
     };
-    layer(scatter(1_100 / detail, 0.28, 4.0, 0.045, 0.004, &grass, false, 1), 0.0);
-    layer(scatter(3_500 / detail, 2.2, 28.0, 0.11, 0.015, &grass, false, 2), 0.0);
+    layer(scatter(1_100 / detail, 0.28, 4.0, 0.045, 0.004, &GRASS, false, 1), 0.0);
+    layer(scatter(3_500 / detail, 2.2, 28.0, 0.11, 0.015, &GRASS, false, 2), 0.0);
     let tufts = commands
         .spawn((
-            Mesh3d(meshes.add(scatter(3_000 / detail, 2.2, 20.0, 0.11, 0.015, &grass, false, 6))),
+            Mesh3d(meshes.add(scatter(3_000 / detail, 2.2, 20.0, 0.11, 0.015, &GRASS, false, 6))),
             MeshMaterial3d(soft.clone()),
             NotShadowCaster,
         ))
@@ -881,6 +892,35 @@ mod tests {
             let g = grown_back(1.0, 3.0, i as f32 / 100.0);
             assert!((last..=3.0).contains(&g), "{i}: {g}");
             last = g;
+        }
+    }
+
+    fn corners(mesh: &Mesh) -> (Vec<[f32; 3]>, Vec<[f32; 4]>) {
+        let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).expect("positions").to_vec();
+        let Some(bevy::mesh::VertexAttributeValues::Float32x4(colours)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else {
+            panic!("vertex colours");
+        };
+        (positions, colours.clone())
+    }
+
+    #[test]
+    fn each_blade_starts_in_the_colour_of_the_ground_under_it() {
+        let (positions, colours) = corners(&scatter(40, 2.2, 20.0, 0.11, 0.015, &GRASS, false, 6));
+        for blade in 0..40 {
+            let v = blade * 9;
+            let base = (Vec3::from(positions[v]) + Vec3::from(positions[v + 1])) / 2.0;
+            let ground = linear(soil(base.x, base.z));
+            for i in [0, 1, 3, 4, 6, 7] {
+                assert_eq!(&colours[v + i][..3], &ground[..3], "blade {blade}, vertex {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_ground_is_painted_by_the_same_soil_as_the_blades() {
+        let (positions, colours) = corners(&ground());
+        for (p, c) in positions.iter().zip(&colours) {
+            assert_eq!(*c, linear(soil(p[0], p[2])), "at {p:?}");
         }
     }
 }
