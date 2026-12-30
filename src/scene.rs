@@ -2,7 +2,7 @@
 
 use bevy::asset::RenderAssetUsages;
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
@@ -27,6 +27,19 @@ pub fn daylight(secs: f32, g: f32) -> (f32, f32) {
     let day = (secs / 600.0 * std::f32::consts::TAU).sin();
     let earthly = 1.0 - (g - 3.0).clamp(0.0, 1.0);
     (day.max(0.0).powi(2) * earthly, day.min(0.0).powi(2) * earthly)
+}
+
+/// Depth behind the trunk, as a share of the tree's height, that the sun shadow must still cover.
+const SHADOW_DEPTH: f32 = 0.5;
+
+/// Far bound of the single sun cascade: the trunk at the camera's distance, plus the crown behind it.
+pub fn shadow_reach(away: f32, h: f32) -> f32 {
+    away + h * SHADOW_DEPTH
+}
+
+/// The blot anchors the tree only where the sun casts no shadow.
+fn contact_shade_shown(settings: &Settings) -> bool {
+    !settings.shadows
 }
 
 #[derive(Component)]
@@ -154,7 +167,7 @@ impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Swing>().add_systems(Startup, setup).add_systems(
             Update,
-            (graphics, ease, rebuild_tree, scale_tree, scale_soil, scale_pebbles, camera, sky, island, glow, reveal, sway, drift).chain(),
+            (graphics, ease, rebuild_tree, scale_tree, scale_soil, scale_pebbles, camera, cascade_reach, sky, island, glow, reveal, sway, drift).chain(),
         );
     }
 }
@@ -649,6 +662,7 @@ fn graphics(
     camera: Single<Entity, With<Camera3d>>,
     mut sun: Single<&mut DirectionalLight>,
     mut extras: Query<&mut Visibility, With<Extra>>,
+    mut shade: Single<&mut Visibility, (With<ContactShade>, Without<Extra>)>,
     device: Res<settings::Device>,
     mut detailed: Local<Option<bool>>,
 ) {
@@ -657,6 +671,7 @@ fn graphics(
     }
     let low = settings.level == settings::Quality::Low;
     sun.shadow_maps_enabled = settings.shadows;
+    **shade = if contact_shade_shown(&settings) { Visibility::Inherited } else { Visibility::Hidden };
     commands.entity(*camera).insert((
         if settings.smooth_edges(*device) { Msaa::Sample4 } else { Msaa::Off },
         Bloom { intensity: if low { 0.0 } else { 0.12 }, ..Bloom::NATURAL },
@@ -833,6 +848,17 @@ fn camera(
     // At the end the tree rises in the frame, leaving the lower half to the credits.
     let lift = finale.pull() * distance * 0.17 / back;
     camera.look_at(Vec3::Y * (h * by_stage([0.52, 0.5, 0.52, 0.53, 0.47, 0.46, 0.46], look.shown) - lift), Vec3::Y);
+}
+
+fn cascade_reach(
+    look: Res<Look>,
+    camera: Single<&Transform, With<Camera3d>>,
+    mut sun: Single<&mut CascadeShadowConfig, With<KeyLight>>,
+) {
+    let h = by_stage(DISPLAY_HEIGHT, look.shown);
+    if let Some(bound) = sun.bounds.first_mut() {
+        *bound = shadow_reach(camera.translation.length(), h);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1018,6 +1044,21 @@ mod tests {
             shown = ease_toward(shown, 6.0, k);
         }
         assert_eq!(tree::step_of(f64::from(shown)), tree::step_of(6.0), "shown {shown}");
+    }
+
+    #[test]
+    fn the_shadow_reach_follows_the_camera_and_keeps_the_trunk_inside() {
+        assert_eq!(shadow_reach(10.0, 20.0), 20.0, "trunk at 10, half the tree of 20 behind it");
+        assert!(shadow_reach(120.0, 30.0) > 120.0, "a camera far away must still reach the trunk");
+        assert!(shadow_reach(82.7, 25.0) > shadow_reach(63.2, 20.0), "stepping back extends the reach");
+    }
+
+    #[test]
+    fn the_contact_blot_shows_only_where_the_sun_casts_no_shadow() {
+        let low = Settings::decode("quality=0", settings::Device::DESKTOP);
+        let high = Settings::decode("quality=2", settings::Device::DESKTOP);
+        assert!(contact_shade_shown(&low), "Low has no sun shadow, so the blot anchors the tree");
+        assert!(!contact_shade_shown(&high), "High casts the trunk shadow and hides the blot");
     }
 
     #[test]
