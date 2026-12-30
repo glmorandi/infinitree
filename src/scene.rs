@@ -9,7 +9,9 @@ use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, Msaa};
 
 use crate::Game;
+use crate::economy::Economy;
 use crate::finale::{Blossom, Finale, blossom_mesh};
+use crate::menu::Menu;
 use crate::settings::{self, Settings};
 use crate::textures::{Surface, Textures};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
@@ -79,6 +81,21 @@ pub struct Look {
     pub shown: f32,
     /// Runs 1 down to 0 while a new stage is being celebrated.
     pub cheer: f32,
+    /// Set after a long absence until the tree has grown back to its size.
+    pub back: Option<Return>,
+}
+
+impl Look {
+    /// Growing back has started, so the Skip button can end it.
+    pub fn returning(&self) -> bool {
+        self.back.is_some_and(|back| back.secs.is_some())
+    }
+
+    pub fn skip_return(&mut self) {
+        if let Some(back) = &mut self.back {
+            back.secs = Some(RETURN_SECS);
+        }
+    }
 }
 
 pub struct ScenePlugin;
@@ -295,9 +312,10 @@ fn setup(
     let worlds = materials.add(StandardMaterial { base_color: Color::linear_rgb(1.5, 1.5, 1.5), unlit: true, cull_mode: None, ..default() });
     let petals = materials.add(StandardMaterial { base_color: Color::linear_rgb(1.6, 1.6, 1.6), unlit: true, cull_mode: None, ..default() });
     let blossom = (meshes.add(blossom_mesh()), petals);
-    let start = game.economy.growth() as f32;
+    let back = game.returned_from.map(|from| Return { from: from as f32, secs: None });
+    let start = back.map_or(game.economy.growth() as f32, |back| back.from);
     let look_wood = wood.clone();
-    commands.insert_resource(Look { wood, leaves, worlds, blossom, built: None, shown: start, cheer: 0.0 });
+    commands.insert_resource(Look { wood, leaves, worlds, blossom, built: None, shown: start, cheer: 0.0, back });
 
     commands.spawn((
         Camera3d::default(),
@@ -556,12 +574,21 @@ fn graphics(
     }
 }
 
-fn ease(mut look: ResMut<Look>, finale: Res<Finale>, game: Res<Game>, time: Res<Time>, mut generation: Local<u32>) {
+fn ease(
+    mut look: ResMut<Look>,
+    finale: Res<Finale>,
+    game: Res<Game>,
+    menu: Res<Menu>,
+    settings: Res<Settings>,
+    time: Res<Time>,
+    mut generation: Local<u32>,
+) {
     if *generation != game.generation {
         *generation = game.generation;
         look.built = None;
         look.shown = 0.0;
         look.cheer = 0.0;
+        look.back = None;
     }
     look.cheer = (look.cheer - time.delta_secs() / 6.0).max(0.0);
     if let Some(g) = finale.replay_growth() {
@@ -569,8 +596,17 @@ fn ease(mut look: ResMut<Look>, finale: Res<Finale>, game: Res<Game>, time: Res<
         return;
     }
     let target = game.economy.growth() as f32;
+    if let Some(back) = look.back {
+        // Holds the old size until play starts, then grows back over RETURN_SECS.
+        if menu.playing() {
+            let secs = back.secs.unwrap_or(0.0) + time.delta_secs();
+            look.shown = if settings.reduce_motion { target } else { grown_back(back.from, target, secs) };
+            look.back = (!settings.reduce_motion && secs < RETURN_SECS).then_some(Return { from: back.from, secs: Some(secs) });
+        }
+        return;
+    }
     let k = 1.0 - (-time.delta_secs() * 3.0 / GROW_SECS).exp();
-    look.shown += (target - look.shown) * k;
+    look.shown = ease_toward(look.shown, target, k);
 }
 
 fn rebuild_tree(
@@ -586,7 +622,8 @@ fn rebuild_tree(
     let step = match finale.replay_growth() {
         // Half the rebuilds, since a replay crosses every step in half a minute.
         Some(g) => tree::step_of(f64::from(g)) & !1,
-        None => tree::step_of(game.economy.growth()),
+        // The geometry follows the growth on show, so a return draws the size it is scaled to.
+        None => tree::step_of(f64::from(look.shown)),
     };
     if look.built == Some(step) {
         return;
@@ -755,5 +792,94 @@ fn drift(look: Res<Look>, game: Res<Game>, time: Res<Time>, settings: Res<Settin
         t.translation = (orb.origin + wander * 0.15) * h;
         let twinkle = 0.7 + 0.3 * (s * 8.0 + orb.phase).sin();
         t.scale = Vec3::splat(0.0035 * h.sqrt() * twinkle * (1.0 + night * 1.6));
+    }
+}
+
+/// Growth closer than this to its target counts as arrived.
+const SNAP_GAP: f32 = 1e-4;
+/// Shorter absences leave the tree where it was.
+const RETURN_AWAY_SECS: f64 = 60.0;
+/// How long the tree takes to grow back to its size after an absence.
+const RETURN_SECS: f32 = 4.0;
+
+/// Where the tree stood before an absence that grew it by at least one geometry step.
+pub fn returned_from(away_secs: f64, before: f64, after: f64) -> Option<f64> {
+    (away_secs > RETURN_AWAY_SECS && tree::step_of(after) > tree::step_of(before)).then_some(before)
+}
+
+/// Moves the shown growth toward the real one. Snaps the last sliver, which would otherwise stall just short of a step boundary.
+pub fn ease_toward(shown: f32, target: f32, k: f32) -> f32 {
+    let gap = target - shown;
+    if gap.abs() < SNAP_GAP { target } else { shown + gap * k }
+}
+
+/// A tree growing back to where it is, from where it stood before an absence.
+#[derive(Clone, Copy, Debug)]
+pub struct Return {
+    pub from: f32,
+    /// Seconds since Play; None until then.
+    pub secs: Option<f32>,
+}
+
+/// Stage 1..=7 as the player has seen it. A return keeps the old stage until the tree has grown back.
+pub fn stage_seen(back: Option<Return>, economy: &Economy) -> usize {
+    match back {
+        Some(back) => back.from.floor() as usize + 1,
+        None => economy.stage() + usize::from(economy.ended()),
+    }
+}
+
+/// Growth shown `secs` after Play while the tree grows back. Lands exactly on `target`.
+pub fn grown_back(from: f32, target: f32, secs: f32) -> f32 {
+    if secs >= RETURN_SECS {
+        return target;
+    }
+    let x = (secs / RETURN_SECS).max(0.0);
+    from + (target - from) * x * x * (3.0 - 2.0 * x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::economy::THRESHOLDS;
+
+    #[test]
+    fn only_a_long_absence_that_adds_a_geometry_step_comes_back() {
+        assert_eq!(returned_from(61.0, 1.0, 1.05), Some(1.0));
+        assert_eq!(returned_from(60.0, 1.0, 1.05), None, "a minute is not more than a minute");
+        assert_eq!(returned_from(600.0, 1.0, 1.02), None, "no step was gained");
+    }
+
+    #[test]
+    fn a_return_keeps_the_old_stage_until_the_tree_has_grown_back() {
+        let grown = Economy { lifetime: THRESHOLDS[0] * 2.0, ..Default::default() };
+        assert_eq!(stage_seen(None, &grown), 2);
+        assert_eq!(stage_seen(Some(Return { from: 0.5, secs: None }), &grown), 1);
+        let ended = Economy { lifetime: THRESHOLDS[5], ..Default::default() };
+        assert_eq!(stage_seen(None, &ended), 7);
+        assert_eq!(stage_seen(Some(Return { from: 5.5, secs: Some(1.0) }), &ended), 6);
+    }
+
+    #[test]
+    fn the_shown_growth_reaches_the_last_rebuild_step() {
+        let k = 1.0 - (-3.0 / 60.0 / 1.5f32).exp();
+        let mut shown = 0.0;
+        for _ in 0..3000 {
+            shown = ease_toward(shown, 6.0, k);
+        }
+        assert_eq!(tree::step_of(f64::from(shown)), tree::step_of(6.0), "shown {shown}");
+    }
+
+    #[test]
+    fn the_tree_grows_back_in_four_seconds_without_overshoot() {
+        assert_eq!(grown_back(1.0, 3.0, 0.0), 1.0);
+        assert_eq!(grown_back(1.0, 3.0, 2.0), 2.0);
+        assert_eq!(grown_back(1.0, 3.0, RETURN_SECS), 3.0);
+        let mut last = 1.0;
+        for i in 0..=400 {
+            let g = grown_back(1.0, 3.0, i as f32 / 100.0);
+            assert!((last..=3.0).contains(&g), "{i}: {g}");
+            last = g;
+        }
     }
 }

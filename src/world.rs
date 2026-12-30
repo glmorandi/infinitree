@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use crate::Game;
 use crate::economy::HELPERS;
 use crate::settings::{self, Settings};
-use crate::scene::{DISPLAY_HEIGHT, Look, daylight, to_mesh};
+use crate::scene::{DISPLAY_HEIGHT, Look, daylight, stage_seen, to_mesh};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
 
 /// Sent after every purchase, to celebrate it around the tree.
@@ -586,7 +586,7 @@ fn burst(
     mut rng: Local<u64>,
     mut seen: Local<usize>,
 ) {
-    let stage = game.economy.stage() + usize::from(game.economy.ended());
+    let stage = stage_seen(look.back, &game.economy);
     // The first frame only remembers where a loaded game already is.
     let advanced = *seen != 0 && stage > *seen;
     *seen = stage;
