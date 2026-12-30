@@ -227,23 +227,48 @@ fn soil() -> Mesh {
     to_mesh(d)
 }
 
+/// Flower heads per cluster: a cluster reads as a patch, a scatter reads as confetti.
+const FLOWERS_PER_CLUSTER: usize = 24;
+
 /// Thin triangles scattered on a disc: grass blades, or small flower heads.
 #[allow(clippy::too_many_arguments)]
 fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palette: &[[u8; 3]], head: bool, seed: u64) -> Mesh {
     let mut rng = Rng(seed);
     let mut d = MeshData::default();
+    // Flowers gather in clusters on the lush patches, one colour to each cluster.
+    let spread = 0.4 + radius * 0.1;
+    let clusters: Vec<Vec2> = if head {
+        (0..count / FLOWERS_PER_CLUSTER + 1)
+            .map(|_| loop {
+                let p = Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)) * (inner + radius * rng.next().sqrt());
+                if rng.next() < tuft_density(p.x, p.y) {
+                    break p;
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     for _ in 0..count {
-        let (r, a) = loop {
-            let r = inner + radius * rng.next();
-            let a = rng.range(0.0, std::f32::consts::TAU);
-            // Flowers stay evenly scattered; grass thins out on the bare soil between the patches.
-            if head || rng.next() < tuft_density(r * a.cos(), r * a.sin()) {
-                break (r, a);
-            }
+        let (r, a, cluster) = if head {
+            let k = (rng.next() * clusters.len() as f32) as usize % clusters.len();
+            let p = clusters[k] + Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)) * spread * rng.next().sqrt();
+            (p.length(), p.y.atan2(p.x), k)
+        } else {
+            let (r, a) = loop {
+                let r = inner + radius * rng.next();
+                let a = rng.range(0.0, std::f32::consts::TAU);
+                // Grass thins out on the bare soil between the patches.
+                if rng.next() < tuft_density(r * a.cos(), r * a.sin()) {
+                    break (r, a);
+                }
+            };
+            (r, a, 0)
         };
         let base = Vec3::new(r * a.cos(), ground_height(r), r * a.sin());
         let h = height * rng.range(0.5, 1.4);
-        let color = linear(palette[(rng.next() * palette.len() as f32) as usize % palette.len()]);
+        let index = if head { cluster } else { (rng.next() * palette.len() as f32) as usize };
+        let color = linear(palette[index % palette.len()]);
         let turn = rng.range(0.0, std::f32::consts::TAU);
         let side = Vec3::new(turn.cos(), 0.0, turn.sin()) * width;
         let lean = Vec3::new(rng.range(-0.3, 0.3), 1.0, rng.range(-0.3, 0.3)) * h;
@@ -260,7 +285,7 @@ fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palet
             vertex(centre + Vec3::Y * width * 0.3, [heart[0], heart[1], heart[2], 0.6]);
             for k in 0..10 {
                 let a = turn + k as f32 / 10.0 * std::f32::consts::TAU;
-                let reach = if k % 2 == 0 { width * 1.15 } else { width * 0.45 };
+                let reach = if k % 2 == 0 { width * 1.15 } else { width * 0.62 };
                 vertex(centre + Vec3::new(a.cos(), 0.0, a.sin()) * reach, color);
             }
             for k in 0..10 {
