@@ -8,7 +8,8 @@ use bevy::prelude::*;
 use crate::Game;
 use crate::economy::HELPERS;
 use crate::settings::{self, Settings};
-use crate::scene::{DISPLAY_HEIGHT, Look, daylight, to_mesh};
+use crate::scene::{DISPLAY_HEIGHT, Look, daylight, stage_seen, to_mesh};
+use crate::touch::{Kind, Touchable};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
 
 /// Sent after every purchase, to celebrate it around the tree.
@@ -39,9 +40,9 @@ enum Motion {
 struct Wing(f32);
 
 #[derive(Component)]
-struct Spark {
-    velocity: Vec3,
-    life: f32,
+pub(crate) struct Spark {
+    pub(crate) velocity: Vec3,
+    pub(crate) life: f32,
 }
 
 /// A leaf on its way down; the number sets where and when.
@@ -62,9 +63,9 @@ struct Mountain(f32);
 struct FarTree;
 
 #[derive(Resource)]
-struct SparkLook {
-    mesh: Handle<Mesh>,
-    material: Handle<StandardMaterial>,
+pub(crate) struct SparkLook {
+    pub(crate) mesh: Handle<Mesh>,
+    pub(crate) material: Handle<StandardMaterial>,
 }
 
 pub struct WorldPlugin;
@@ -178,7 +179,7 @@ fn sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: 
 fn tint(
     look: Res<Look>,
     clear: Res<ClearColor>,
-    time: Res<Time>,
+    game: Res<Game>,
     settings: Res<Settings>,
     sun_material: Single<&MeshMaterial3d<StandardMaterial>, With<Sun>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -202,7 +203,7 @@ fn tint(
         by_stage([0.52, 0.47, 0.42, 0.36, 0.28, 0.02, 0.01], g),
         by_stage([0.82, 0.82, 0.76, 0.70, 0.66, 0.10, 0.08], g),
     );
-    let (golden, night) = daylight(if settings.day_cycle { time.elapsed_secs() } else { 0.0 }, g);
+    let (golden, night) = daylight(if settings.day_cycle { game.played as f32 } else { 0.0 }, g);
     let top = top.mix(&Color::srgb(0.38, 0.36, 0.66), golden * 0.7).mix(&Color::srgb(0.03, 0.05, 0.16), night);
     // By night the sun gives way to a pale moon.
     if let Some(mut m) = materials.get_mut(&sun_material.0) {
@@ -283,6 +284,7 @@ fn helpers(
             size: 0.055,
         };
         let body = joins(&mut commands, 0, motion);
+        commands.entity(body).insert(Touchable::on(Kind::Butterflies, 1.0));
         winged(&mut commands, body, &wing, &colours[i % 3], 14.0);
     }
 
@@ -298,6 +300,7 @@ fn helpers(
             size: 0.032,
         };
         let body = joins(&mut commands, 1, motion);
+        commands.entity(body).insert(Touchable::on(Kind::Birds, 1.0));
         winged(&mut commands, body, &wing, &feathers, 6.0);
     }
 
@@ -310,6 +313,7 @@ fn helpers(
     });
     let stem = materials.add(StandardMaterial { base_color: Color::srgb_u8(238, 228, 205), ..default() });
     let ring = joins(&mut commands, 2, Motion::Rooted);
+    commands.entity(ring).insert(Touchable::on(Kind::Mushrooms, 0.35));
     let stalk = meshes.add(Cylinder::new(0.3, 1.0));
     for i in 0..22 {
         let a = i as f32 / 22.0 * TAU + rng.range(-0.08, 0.08);
@@ -332,6 +336,7 @@ fn helpers(
     let pond = joins(&mut commands, 3, Motion::Rooted);
     let disc = meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(40));
     let centre = Vec3::new(0.3, 0.0, 0.24);
+    commands.entity(pond).insert(Touchable { kind: Kind::Pond, at: centre, reach: 0.25 });
     commands.spawn((Mesh3d(disc.clone()), MeshMaterial3d(water), Transform::from_translation(centre + Vec3::Y * 0.002).with_scale(Vec3::new(0.2, 0.004, 0.16)), ChildOf(pond)));
     for _ in 0..9 {
         let off = Vec3::new(rng.range(-0.13, 0.13), 0.007, rng.range(-0.1, 0.1));
@@ -382,6 +387,7 @@ fn helpers(
     for i in 0..3 {
         let motion = Motion::Glide { z: -40.0 - i as f32 * 14.0, height: 0.55 + i as f32 * 0.28, speed: 0.011 + i as f32 * 0.003, phase: i as f32 * 0.31 };
         let whale = joins(&mut commands, 5, motion);
+        commands.entity(whale).insert(Touchable::on(Kind::Whales, 4.0));
         commands.spawn((Mesh3d(ball.clone()), MeshMaterial3d(belly.clone()), Transform::from_xyz(0.6, -0.55, 0.0).with_scale(Vec3::new(4.0, 1.25, 1.65)), NotShadowCaster, ChildOf(whale)));
         for z in [1.55, -1.55] {
             commands.spawn((Mesh3d(ball.clone()), MeshMaterial3d(eye.clone()), Transform::from_xyz(3.1, 0.15, z).with_scale(Vec3::splat(0.24)), NotShadowCaster, ChildOf(whale)));
@@ -423,6 +429,7 @@ fn helpers(
     for i in 0..7 {
         let motion = Motion::Orbit { radius: 0.62 + i as f32 * 0.07, height: 0.55 + rng.range(0.0, 0.55), speed: 0.09 + rng.range(0.0, 0.08), phase: i as f32 * 0.9, size: rng.range(0.018, 0.04) };
         let moon = joins(&mut commands, 8, motion);
+        commands.entity(moon).insert(Touchable::on(Kind::Moons, 1.0));
         commands.spawn((Mesh3d(ball.clone()), MeshMaterial3d(moon_colours[i % 3].clone()), NotShadowCaster, ChildOf(moon)));
     }
 
@@ -586,7 +593,7 @@ fn burst(
     mut rng: Local<u64>,
     mut seen: Local<usize>,
 ) {
-    let stage = game.economy.stage() + usize::from(game.economy.ended());
+    let stage = stage_seen(look.back, &game.economy);
     // The first frame only remembers where a loaded game already is.
     let advanced = *seen != 0 && stage > *seen;
     *seen = stage;

@@ -12,6 +12,7 @@ mod save;
 mod scene;
 mod settings;
 mod textures;
+mod touch;
 mod tree;
 mod wind;
 mod world;
@@ -36,6 +37,8 @@ pub struct Game {
     pub preview: bool,
     /// Essence credited for time away, announced once.
     pub welcome: f64,
+    /// Growth before an absence that grew the tree; it grows back after Play.
+    pub returned_from: Option<f64>,
     /// Something the player should know about their save.
     pub notice: Option<&'static str>,
     /// Counts restarts, so views know to forget the previous tree.
@@ -59,6 +62,7 @@ impl Game {
             mobile: false,
             preview: false,
             welcome: 0.0,
+            returned_from: None,
             notice: None,
             generation: 0,
             played: 0.0,
@@ -72,7 +76,9 @@ impl Game {
             game.muted = s.muted;
             game.economy = s.economy;
             game.played = s.played;
+            let before = game.economy.growth();
             game.welcome = game.economy.away(now - s.at);
+            game.returned_from = scene::returned_from(now - s.at, before, game.economy.growth());
         } else if let Some(text) = text {
             save::set_aside(&text);
             game.notice = Some("Your saved tree could not be read.\nA copy was kept; this is a new one.");
@@ -87,11 +93,22 @@ impl Game {
         self.seed = (now * 1000.0) as u64;
         self.played = 0.0;
         self.welcome = 0.0;
+        self.returned_from = None;
         self.notice = None;
         self.generation += 1;
         self.taps = (0.0, 0);
         self.seen_at = now;
         self.preview = false;
+    }
+
+    /// Plays from `lifetime` without saving, as `?grow=` does.
+    pub fn preview_at(&mut self, lifetime: f64) {
+        self.economy = Economy { essence: lifetime, lifetime, ..Default::default() };
+        // Helpers from earlier stages have already joined.
+        let stage = self.economy.stage();
+        let ended = self.economy.ended();
+        self.economy.helpers = economy::HELPERS.iter().filter(|h| h.stage < stage || ended).count();
+        self.preview = true;
     }
 
     /// Returns the Essence gained, or nothing above the tap rate cap.
@@ -236,11 +253,8 @@ fn main() {
     game.mobile = is_mobile();
     #[cfg(all(debug_assertions, target_arch = "wasm32"))]
     if let Some(lifetime) = preview() {
-        game.economy = Economy { essence: lifetime, lifetime, ..Default::default() };
-        // Helpers from earlier stages have already joined.
-        let stage = game.economy.stage();
-        game.economy.helpers = economy::HELPERS.iter().filter(|h| h.stage < stage || game.economy.ended()).count();
-        game.preview = true;
+        game.preview_at(lifetime);
+        game.returned_from = None;
     }
     let device = Device { mobile: game.mobile, cores: cores(), pixel_ratio: pixel_ratio() };
     let settings = save::read_settings().map_or_else(|| Settings::new(device), |t| Settings::decode(&t, device));
