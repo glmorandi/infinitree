@@ -128,9 +128,15 @@ fn dome() -> Mesh {
     to_mesh(d)
 }
 
-fn range_of_mountains(radius: f32, height: f32, seed: u64) -> Mesh {
+/// Heights of the ridge's peaks (even) and valleys (odd), as shares of its height.
+/// Valleys sit above 0.5, so the crest stays continuous instead of dropping to the ground.
+fn ridge_peaks(seed: u64) -> Vec<f32> {
     let mut rng = Rng(seed);
-    let peaks: Vec<f32> = (0..40).map(|i| if i % 2 == 0 { rng.range(0.5, 1.0) } else { rng.range(0.25, 0.55) }).collect();
+    (0..40).map(|i| if i % 2 == 0 { rng.range(0.5, 1.0) } else { rng.range(0.5, 0.65) }).collect()
+}
+
+fn range_of_mountains(radius: f32, height: f32, seed: u64) -> Mesh {
+    let peaks = ridge_peaks(seed);
     to_mesh(ribbon(384, |t| {
         let x = t * peaks.len() as f32;
         let i = x as usize % peaks.len();
@@ -645,5 +651,21 @@ mod tests {
     #[test]
     fn every_rainbow_colour_is_a_number() {
         assert!(rainbow_bands().colors.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn ridge_valleys_stay_above_the_floor() {
+        for seed in [31, 32, 1, 999] {
+            let peaks = ridge_peaks(seed);
+            assert!(peaks.iter().skip(1).step_by(2).all(|&v| (0.5..=0.65).contains(&v)), "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn ridge_peaks_keep_their_range() {
+        for seed in [31, 32, 1, 999] {
+            let peaks = ridge_peaks(seed);
+            assert!(peaks.iter().step_by(2).all(|&v| (0.5..=1.0).contains(&v)), "seed {seed}");
+        }
     }
 }

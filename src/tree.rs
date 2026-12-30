@@ -263,9 +263,10 @@ fn world(mesh: &mut MeshData, centre: Vec3, radius: f32, base: Vec3, ringed: boo
 }
 
 /// A sprout's first leaf: broad, rounded and creased down the middle.
-fn seed_leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, color: [f32; 4]) {
+/// `fold` 1 is the full crease; it flattens toward the ordinary leaf's shape before the swap.
+fn seed_leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, fold: f32, color: [f32; 4]) {
     let up = across.cross(along).normalize_or(Vec3::Y);
-    let at = |t: f32, side: f32| base + along * size * t + across * size * side + up * size * (side.abs() * 0.35 - t * t * 0.12);
+    let at = |t: f32, side: f32| base + along * size * t + across * size * side + up * size * (side.abs() * 0.35 * fold - t * t * 0.12);
     let shade = [color[0] * 1.18, color[1] * 1.18, color[2] * 1.18, 1.0];
     let spine = [0.0, 0.3, 0.65, 1.0].map(|t| {
         mesh.uvs.push([0.5, t]);
@@ -378,6 +379,14 @@ impl Builder {
     }
 }
 
+const TRUNK_RADIUS: [f32; 7] = [0.012, 0.026, 0.048, 0.072, 0.085, 0.092, 0.1];
+const TRUNK_FLARE: [f32; 7] = [0.2, 0.5, 0.9, 1.2, 1.2, 1.2, 1.2];
+
+/// Trunk radius where it meets the ground, flare included, in tree units.
+pub fn foot_radius(g: f32) -> f32 {
+    by_stage(TRUNK_RADIUS, g) * (1.0 + by_stage(TRUNK_FLARE, g))
+}
+
 pub fn generate(seed: u64, growth: f64, quality: Quality) -> Tree {
     let g = growth as f32;
     let mut b = Builder {
@@ -390,9 +399,9 @@ pub fn generate(seed: u64, growth: f64, quality: Quality) -> Tree {
 
     // Trunk
     let height = by_stage([0.55, 0.8, 0.95, 1.0, 1.05, 1.08, 1.1], g);
-    let radius = by_stage([0.012, 0.026, 0.048, 0.072, 0.085, 0.092, 0.1], g);
+    let radius = by_stage(TRUNK_RADIUS, g);
     let trunk = Path::new(Vec3::ZERO, Vec3::Y, Vec3::Y, height, [radius, radius * 0.22], &mut rng);
-    trunk.tube(&mut b.tree.wood, quality.sides + 4, bark_color(g), by_stage([0.2, 0.5, 0.9, 1.2, 1.2, 1.2, 1.2], g));
+    trunk.tube(&mut b.tree.wood, quality.sides + 4, bark_color(g), by_stage(TRUNK_FLARE, g));
 
     const PRIMARIES: usize = 14;
     for i in 0..=PRIMARIES {
@@ -403,24 +412,28 @@ pub fn generate(seed: u64, growth: f64, quality: Quality) -> Tree {
         // Golden-ratio spacing keeps branches spread out whatever their birth order.
         let t = 0.3 + 0.68 * ((i as f32 + 1.0) * 0.618_034).fract();
         b.tree.clusters[i].pivot = trunk.at(t).0;
-        b.branch(&trunk, t, child_seed(seed, i), 1, 0.25 + i as f32 * 0.12, i);
+        // The sprout's second bough waits, and catches up by the first stage.
+        let late = if i == 1 { 0.3 * (1.0 - smooth((g - 0.5) / 0.5)) } else { 0.0 };
+        b.branch(&trunk, t, child_seed(seed, i), 1, 0.25 + i as f32 * 0.12 + late, i);
     }
 
     // The sprout's two first leaves ride the tip and become ordinary foliage later.
     let tip = trunk.at(1.0).0;
     let seed_size = by_stage([0.34, 0.14, 0.08, 0.05, 0.03, 0.03, 0.03], g);
+    let fold = 1.0 - smooth((g - 0.5) / 0.5);
     for side in [Vec3::X, Vec3::NEG_X] {
         let along = (side + Vec3::Y * 0.55).normalize();
         let color = leaf_color(g, &mut rng);
         let mesh = &mut b.tree.clusters[PRIMARIES].mesh;
         if g < 1.0 {
-            seed_leaf(mesh, tip, along, Vec3::Z, seed_size, color);
+            seed_leaf(mesh, tip, along, Vec3::Z, seed_size, fold, color);
         } else {
             leaf(mesh, tip, along, Vec3::Z, seed_size, Vec3::Y, color);
         }
         b.tree.leaf_count += 1;
     }
-    let crown = (g * 70.0) as usize;
+    // The crown fills in with the sprout's own growth, so the first stage stays sparse.
+    let crown = (g * 70.0 * smooth(g)) as usize;
     b.foliage(&trunk_top(&trunk), crown.min(220), PRIMARIES, Vec3::Y * 0.75, child_seed(seed, 99));
 
     // Roots
@@ -472,6 +485,17 @@ mod tests {
     fn a_sprout_has_two_leaves_and_no_branches() {
         let t = generate(SEED, 0.0, Quality::DESKTOP);
         assert_eq!((t.branch_count, t.leaf_count), (0, 2));
+    }
+
+    #[test]
+    fn a_sprout_has_only_a_few_crown_leaves_at_a_quarter_growth() {
+        let t = generate(SEED, 0.25, Quality::DESKTOP);
+        assert!(t.leaf_count < 20, "{} leaves", t.leaf_count);
+    }
+
+    #[test]
+    fn the_second_bough_waits_while_the_tree_is_a_sprout() {
+        assert_eq!(generate(SEED, 0.5, Quality::DESKTOP).branch_count, 2);
     }
 
     #[test]
