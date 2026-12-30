@@ -14,6 +14,7 @@ use crate::finale::{Blossom, Finale, blossom_mesh};
 use crate::menu::Menu;
 use crate::settings::{self, Settings};
 use crate::textures::{Surface, Textures};
+use crate::touch::{Kind, Touchable};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
 use crate::wind::{Meadow, Wind};
 
@@ -336,7 +337,7 @@ fn setup(
         CascadeShadowConfigBuilder { num_cascades: 1, maximum_distance: 80.0, first_cascade_far_bound: 80.0, ..default() }.build(),
         Transform::from_xyz(5.0, 7.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    commands.spawn((TreeRoot, Transform::default(), Visibility::default()));
+    commands.spawn((TreeRoot, Touchable { kind: Kind::Canopy, at: Vec3::new(0.0, 0.65, 0.0), reach: 0.4 }, Transform::default(), Visibility::default()));
     let land = commands.spawn((Land, Transform::default(), Visibility::default())).id();
     let turf = materials.add(textured(StandardMaterial { base_color: lift, cull_mode: None, ..matte.clone() }, &textures.ground));
     commands.spawn((Mesh3d(meshes.add(ground())), MeshMaterial3d(turf.clone()), ChildOf(land)));

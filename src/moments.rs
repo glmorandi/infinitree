@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use crate::Game;
 use crate::scene::{DISPLAY_HEIGHT, Look, daylight};
 use crate::settings::Settings;
+use crate::touch::{Kind, Touchable};
 use crate::tree::{Rng, by_stage};
 
 /// Seconds between windows, and how long each sight lasts.
@@ -66,7 +67,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
         (&ball, &red, Vec3::new(-0.22, 0.12, 0.27), Vec3::new(0.3, 0.11, 0.12)),
         (&ball, &cream, Vec3::new(0.08, 0.1, 0.34), Vec3::new(0.14, 0.09, 0.09)),
     ];
-    let fox = commands.spawn((Fox, Transform::default(), Visibility::Hidden)).id();
+    let fox = commands.spawn((Fox, Touchable::on(Kind::Fox, 0.8), Transform::default(), Visibility::Hidden)).id();
     for (mesh, material, at, scale) in parts {
         commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::from_translation(at).with_scale(scale), ChildOf(fox)));
     }

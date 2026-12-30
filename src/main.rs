@@ -12,6 +12,7 @@ mod save;
 mod scene;
 mod settings;
 mod textures;
+mod touch;
 mod tree;
 mod wind;
 mod world;
