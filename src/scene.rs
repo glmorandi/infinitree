@@ -14,7 +14,7 @@ use crate::finale::{Blossom, Finale, blossom_mesh};
 use crate::menu::Menu;
 use crate::settings::{self, Settings};
 use crate::textures::{Surface, Textures};
-use crate::touch::{Kind, Touchable};
+use crate::touch::{Gesture, Kind, Swing, Touchable, settle};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
 use crate::wind::{Meadow, Wind};
 
@@ -41,6 +41,12 @@ struct ContactShade;
 #[derive(Component)]
 struct Soil;
 
+/// A near pebble: its transform at the soil floor, grown with the soil radius each frame.
+#[derive(Component)]
+struct Pebble {
+    at_floor: Transform,
+}
+
 #[derive(Component)]
 struct Land;
 
@@ -65,6 +71,22 @@ const CONTACT_SHADE_Y: f32 = 0.026;
 
 fn soil_radius(foot: f32, h: f32) -> f32 {
     foot.min(SOIL_CEILING * h).max(SOIL_FLOOR)
+}
+
+fn current_soil_radius(shown: f32) -> f32 {
+    let h = by_stage(DISPLAY_HEIGHT, shown);
+    soil_radius(tree::foot_radius(shown) * h, h)
+}
+
+/// Moves a pebble out with the soil: position and size grow by the radius's share of the floor.
+fn pebble_transform(at_floor: &Transform, radius: f32) -> Transform {
+    let k = radius / SOIL_FLOOR;
+    let xz = Vec2::new(at_floor.translation.x, at_floor.translation.z) * k;
+    Transform {
+        translation: Vec3::new(xz.x, ground_height(xz.length()), xz.y),
+        rotation: at_floor.rotation,
+        scale: at_floor.scale * k,
+    }
 }
 
 #[derive(Component)]
@@ -127,9 +149,9 @@ pub struct ScenePlugin;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup).add_systems(
+        app.init_resource::<Swing>().add_systems(Startup, setup).add_systems(
             Update,
-            (graphics, ease, rebuild_tree, scale_tree, scale_soil, camera, sky, island, glow, reveal, sway, drift).chain(),
+            (graphics, ease, rebuild_tree, scale_tree, scale_soil, scale_pebbles, camera, sky, island, glow, reveal, sway, drift).chain(),
         );
     }
 }
@@ -229,7 +251,7 @@ fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palet
                 d.indices.extend([n, n + 1 + k, n + 1 + (k + 1) % 10]);
             }
         } else {
-            let ground = linear(soil_colour(base.x, base.z));
+            let ground = linear(meadow(base.x, base.z));
             // Halfway to the soil green, so the tips read less yellow.
             let tip = [0, 1, 2].map(|i| (color[i] + ground[i]) * 0.65);
             let across = side.cross(Vec3::Y);
@@ -259,10 +281,10 @@ fn patch(x: f32, z: f32) -> (f32, f32) {
     (lush, dry)
 }
 
-/// Soil colour, shared by the ground and the base of every blade growing from it.
-fn soil_colour(x: f32, z: f32) -> [u8; 3] {
+/// The colour of the meadow at a point, in sRGB bytes. The ground and the base of every blade share it.
+fn meadow(x: f32, z: f32) -> [u8; 3] {
     let (lush, dry) = patch(x, z);
-    [(80.0 + lush * 9.0 + dry * 30.0) as u8, (122.0 + lush * 9.0 + dry * 6.0) as u8, (52.0 + dry * 8.0) as u8]
+    [(66.0 + lush * 4.0 + dry * 6.0) as u8, (106.0 + lush * 4.0 + dry * 4.0) as u8, (64.0 + dry * 4.0) as u8]
 }
 
 /// Chance that a grass tuft grows here: thick on the lush patches, sparse on the bare soil.
@@ -283,7 +305,7 @@ fn ground() -> Mesh {
             d.positions.push([r * a.cos(), ground_height(r) + wobble, r * a.sin()]);
             d.normals.push([0.0, 1.0, 0.0]);
             let (x, z) = (r * a.cos(), r * a.sin());
-            d.colors.push(linear(soil_colour(x, z)));
+            d.colors.push(linear(meadow(x, z)));
             d.uvs.push([x / 1.7, z / 1.7]);
             d.tangents.push([1.0, 0.0, 0.0, -1.0]);
         }
@@ -504,14 +526,16 @@ fn setup(
         let r = if i < 9 { rng.range(0.22, 0.8) } else { rng.range(2.0, 18.0) };
         let a = if i < 9 { cluster + rng.range(-0.5, 0.5) } else { rng.range(0.0, std::f32::consts::TAU) };
         let s = if i < 9 { rng.range(0.015, 0.05) } else { rng.range(0.1, 0.45) };
-        commands.spawn((
-            Mesh3d(pebble.clone()),
-            MeshMaterial3d(stone.clone()),
-            Transform::from_xyz(r * a.cos(), ground_height(r), r * a.sin())
-                .with_scale(Vec3::new(s, s * 0.6, s * rng.range(0.7, 1.3)))
-                .with_rotation(Quat::from_rotation_y(a)),
-            ChildOf(land),
-        ));
+        let transform = Transform::from_xyz(r * a.cos(), ground_height(r), r * a.sin())
+            .with_scale(Vec3::new(s, s * 0.6, s * rng.range(0.7, 1.3)))
+            .with_rotation(Quat::from_rotation_y(a));
+        let mut entity = commands.spawn((Mesh3d(pebble.clone()), MeshMaterial3d(stone.clone()), transform));
+        // The near pebbles sit in world space, not under Land, so they keep their place as the soil grows.
+        if i < 9 {
+            entity.insert(Pebble { at_floor: transform });
+        } else {
+            entity.insert(ChildOf(land));
+        }
     }
 
     // Drifting motes of light.
@@ -766,9 +790,15 @@ fn sprout_closeness(g: f32) -> f32 {
 }
 
 fn scale_soil(look: Res<Look>, mut soil: Single<&mut Transform, With<Soil>>) {
-    let h = by_stage(DISPLAY_HEIGHT, look.shown);
-    let radius = soil_radius(tree::foot_radius(look.shown) * h, h);
+    let radius = current_soil_radius(look.shown);
     soil.scale = Vec3::new(radius, 1.0, radius);
+}
+
+fn scale_pebbles(look: Res<Look>, mut pebbles: Query<(&Pebble, &mut Transform)>) {
+    let radius = current_soil_radius(look.shown);
+    for (pebble, mut transform) in &mut pebbles {
+        *transform = pebble_transform(&pebble.at_floor, radius);
+    }
 }
 
 fn camera(
@@ -777,6 +807,8 @@ fn camera(
     window: Single<&Window>,
     settings: Res<Settings>,
     finale: Res<Finale>,
+    gesture: Res<Gesture>,
+    mut swing: ResMut<Swing>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
 ) {
     let h = by_stage(DISPLAY_HEIGHT, look.shown);
@@ -787,7 +819,11 @@ fn camera(
     let still = settings.reduce_motion;
     let swell = if still { 1.0 } else { 1.0 + (look.cheer * std::f32::consts::PI).sin() * 0.22 };
     let distance = (h * by_stage([2.1, 2.6, 2.75, 2.75, 3.15, 3.3, 3.4], look.shown) + 0.2) * back * swell * (1.0 + finale.pull() / back) * f32::from(settings.zoom) / 100.0 * sprout_closeness(look.shown);
-    let yaw = if settings.sway && !still { (time.elapsed_secs() * 0.05).sin() * 0.35 } else { 0.0 };
+    if !gesture.down {
+        swing.yaw = settle(swing.yaw, time.delta_secs());
+    }
+    let sway = if settings.sway && !still { (time.elapsed_secs() * 0.05).sin() * 0.35 } else { 0.0 };
+    let yaw = sway + swing.yaw;
     let eye_y = h * by_stage([0.95, 0.7, 0.62, 0.55, 0.55, 0.55, 0.55], look.shown) + 0.08;
     camera.translation = Vec3::new(yaw.sin() * distance, eye_y, yaw.cos() * distance);
     // At the end the tree rises in the frame, leaving the lower half to the credits.
@@ -977,6 +1013,27 @@ mod tests {
     }
 
     #[test]
+    fn the_meadow_recedes_behind_the_crown_and_its_clearing_is_faint() {
+        // The crown's greens, as tree.rs paints them in sRGB.
+        let crown = [[108.0, 148.0, 46.0], [148.0, 176.0, 52.0], [82.0, 124.0, 48.0], [186.0, 186.0, 62.0]];
+        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let warmth = |c: [f32; 3]| c[0] - c[2];
+        let mean = |f: &dyn Fn([f32; 3]) -> f32, cs: &[[f32; 3]]| cs.iter().map(|&c| f(c)).sum::<f32>() / cs.len() as f32;
+        let meadow_pixels: Vec<[f32; 3]> = (-60..=60)
+            .flat_map(|i| (-60..=60).map(move |j| (i as f32 * 2.0, j as f32 * 2.0)))
+            .map(|(x, z)| meadow(x, z).map(f32::from))
+            .collect();
+        let crown_mean_luma = mean(&luma, &crown);
+        let meadow_mean_luma = mean(&luma, &meadow_pixels);
+        assert!(meadow_mean_luma + 30.0 <= crown_mean_luma, "value: meadow {meadow_mean_luma} crown {crown_mean_luma}");
+        let (crown_warmth, meadow_warmth) = (mean(&warmth, &crown), mean(&warmth, &meadow_pixels));
+        assert!(meadow_warmth + 30.0 <= crown_warmth, "temperature: meadow {meadow_warmth} crown {crown_warmth}");
+        let lumas = meadow_pixels.iter().map(|&c| luma(c));
+        let (lo, hi) = lumas.fold((f32::MAX, f32::MIN), |(lo, hi), l| (lo.min(l), hi.max(l)));
+        assert!(hi - lo <= 20.0, "clearing: luma spans {lo}..{hi}");
+    }
+
+    #[test]
     fn the_tree_grows_back_in_four_seconds_without_overshoot() {
         assert_eq!(grown_back(1.0, 3.0, 0.0), 1.0);
         assert_eq!(grown_back(1.0, 3.0, 2.0), 2.0);
@@ -1003,7 +1060,7 @@ mod tests {
         for blade in 0..40 {
             let v = blade * 9;
             let base = (Vec3::from(positions[v]) + Vec3::from(positions[v + 1])) / 2.0;
-            let ground = linear(soil_colour(base.x, base.z));
+            let ground = linear(meadow(base.x, base.z));
             for i in [0, 1, 3, 4, 6, 7] {
                 assert_eq!(&colours[v + i][..3], &ground[..3], "blade {blade}, vertex {i}");
             }
@@ -1050,7 +1107,7 @@ mod tests {
     fn the_ground_is_painted_by_the_same_soil_as_the_blades() {
         let (positions, colours) = corners(&ground());
         for (p, c) in positions.iter().zip(&colours) {
-            assert_eq!(*c, linear(soil_colour(p[0], p[2])), "at {p:?}");
+            assert_eq!(*c, linear(meadow(p[0], p[2])), "at {p:?}");
         }
     }
 
@@ -1066,6 +1123,17 @@ mod tests {
         let h = by_stage(DISPLAY_HEIGHT, 6.0);
         let foot = tree::foot_radius(6.0) * h;
         assert!((soil_radius(foot, h) - foot).abs() < 1e-6, "foot {foot}");
+    }
+
+    #[test]
+    fn the_near_pebbles_grow_with_the_soil_radius() {
+        let at_floor = Transform::from_xyz(0.5, 0.0, 0.0).with_scale(Vec3::splat(0.04));
+        let start = pebble_transform(&at_floor, SOIL_FLOOR);
+        assert!(start.translation.distance(at_floor.translation) < 1e-6, "broto: mesma posição de antes");
+        assert!(start.scale.distance(at_floor.scale) < 1e-6, "broto: mesmo tamanho de antes");
+        let grown = pebble_transform(&at_floor, SOIL_FLOOR * 2.0);
+        assert!((grown.translation.x - 1.0).abs() < 1e-6, "{}", grown.translation);
+        assert!((grown.scale.x - 0.08).abs() < 1e-6, "{}", grown.scale);
     }
 
     #[test]
