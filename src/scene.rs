@@ -137,8 +137,14 @@ fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palet
     let mut rng = Rng(seed);
     let mut d = MeshData::default();
     for _ in 0..count {
-        let r = inner + radius * rng.next();
-        let a = rng.range(0.0, std::f32::consts::TAU);
+        let (r, a) = loop {
+            let r = inner + radius * rng.next();
+            let a = rng.range(0.0, std::f32::consts::TAU);
+            // Flowers stay evenly scattered; grass thins out on the bare soil between the patches.
+            if head || rng.next() < tuft_density(r * a.cos(), r * a.sin()) {
+                break (r, a);
+            }
+        };
         let base = Vec3::new(r * a.cos(), ground_height(r), r * a.sin());
         let h = height * rng.range(0.5, 1.4);
         let color = linear(palette[(rng.next() * palette.len() as f32) as usize % palette.len()]);
@@ -198,6 +204,11 @@ fn patch(x: f32, z: f32) -> (f32, f32) {
 fn soil(x: f32, z: f32) -> [u8; 3] {
     let (lush, dry) = patch(x, z);
     [(80.0 + lush * 9.0 + dry * 30.0) as u8, (122.0 + lush * 9.0 + dry * 6.0) as u8, (52.0 + dry * 8.0) as u8]
+}
+
+/// Chance that a grass tuft grows here: thick on the lush patches, sparse on the bare soil.
+fn tuft_density(x: f32, z: f32) -> f32 {
+    (0.5 + 0.25 * patch(x, z).0).clamp(0.15, 1.0)
 }
 
 fn ground() -> Mesh {
@@ -914,6 +925,25 @@ mod tests {
                 assert_eq!(&colours[v + i][..3], &ground[..3], "blade {blade}, vertex {i}");
             }
         }
+    }
+
+    #[test]
+    fn tufts_gather_where_the_soil_is_lush() {
+        let count = 4_000;
+        let (positions, _) = corners(&scatter(count, 2.2, 20.0, 0.11, 0.015, &GRASS, false, 6));
+        let mean = |values: &[f32]| values.iter().sum::<f32>() / values.len() as f32;
+        let bases: Vec<f32> = (0..count)
+            .map(|blade| {
+                let v = blade * 9;
+                let base = (Vec3::from(positions[v]) + Vec3::from(positions[v + 1])) / 2.0;
+                tuft_density(base.x, base.z)
+            })
+            .collect();
+        let even: Vec<f32> = (0..200)
+            .flat_map(|i| (0..200).map(move |j| (2.2 + 20.0 * (i as f32 + 0.5) / 200.0, std::f32::consts::TAU * (j as f32 + 0.5) / 200.0)))
+            .map(|(r, a)| tuft_density(r * a.cos(), r * a.sin()))
+            .collect();
+        assert!(mean(&bases) > mean(&even) * 1.1, "tufts {} against an even {}", mean(&bases), mean(&even));
     }
 
     #[test]
