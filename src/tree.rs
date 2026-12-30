@@ -263,9 +263,10 @@ fn world(mesh: &mut MeshData, centre: Vec3, radius: f32, base: Vec3, ringed: boo
 }
 
 /// A sprout's first leaf: broad, rounded and creased down the middle.
-fn seed_leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, color: [f32; 4]) {
+/// `fold` 1 is the full crease; it flattens toward the ordinary leaf's shape before the swap.
+fn seed_leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, fold: f32, color: [f32; 4]) {
     let up = across.cross(along).normalize_or(Vec3::Y);
-    let at = |t: f32, side: f32| base + along * size * t + across * size * side + up * size * (side.abs() * 0.35 - t * t * 0.12);
+    let at = |t: f32, side: f32| base + along * size * t + across * size * side + up * size * (side.abs() * 0.35 * fold - t * t * 0.12);
     let shade = [color[0] * 1.18, color[1] * 1.18, color[2] * 1.18, 1.0];
     let spine = [0.0, 0.3, 0.65, 1.0].map(|t| {
         mesh.uvs.push([0.5, t]);
@@ -411,12 +412,13 @@ pub fn generate(seed: u64, growth: f64, quality: Quality) -> Tree {
     // The sprout's two first leaves ride the tip and become ordinary foliage later.
     let tip = trunk.at(1.0).0;
     let seed_size = by_stage([0.34, 0.14, 0.08, 0.05, 0.03, 0.03, 0.03], g);
+    let fold = 1.0 - smooth((g - 0.5) / 0.5);
     for side in [Vec3::X, Vec3::NEG_X] {
         let along = (side + Vec3::Y * 0.55).normalize();
         let color = leaf_color(g, &mut rng);
         let mesh = &mut b.tree.clusters[PRIMARIES].mesh;
         if g < 1.0 {
-            seed_leaf(mesh, tip, along, Vec3::Z, seed_size, color);
+            seed_leaf(mesh, tip, along, Vec3::Z, seed_size, fold, color);
         } else {
             leaf(mesh, tip, along, Vec3::Z, seed_size, Vec3::Y, color);
         }
