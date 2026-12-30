@@ -22,9 +22,9 @@ All [ASSUMPTION], fitted with a simulation of a player buying the best value, no
 |---|---|---|---|---|---|
 | Watering can | 1 | +1 per click | 12 | 1.3 | 30 |
 | Morning dew | 1 | 2 /s | 300 | 1.16 | 60 |
-| Mycelium | 3 | 12 /s | 1,080 | 1.16 | 60 |
-| Gentle rain | 4 | 72 /s | 19,440 | 1.16 | 60 |
-| Starlight | 5 | 432 /s | 349,920 | 1.16 | 60 |
+| Mycelium | 3 | 12 /s | 2,160 | 1.16 | 60 |
+| Gentle rain | 4 | 72 /s | 38,880 | 1.16 | 60 |
+| Starlight | 5 | 432 /s | 699,840 | 1.16 | 60 |
 | Echoes of worlds | 6 | 2,592 /s | 6,298,560 | 1.16 | 60 |
 
 | Helper | Offered in stage | Cost | Bonus |
@@ -44,17 +44,17 @@ All [ASSUMPTION], fitted with a simulation of a player buying the best value, no
 |---|---|---|
 | Stage 2 | 100,000 | 10 |
 | Stage 3 | 640,000 | 55 |
-| Stage 4 | 10,000,000 | 113 |
-| Stage 5 | 160,000,000 | 178 |
-| Stage 6 | 1,900,000,000 | 240 |
-| Ending | 12,000,000,000 | 286 |
+| Stage 4 | 10,000,000 | 120 |
+| Stage 5 | 160,000,000 | 197 |
+| Stage 6 | 1,900,000,000 | 273 |
+| Ending | 12,000,000,000 | 321 |
 
 | Name | Value | Unit |
 |---|---|---|
 | Passive share per click | 5 | % of rate |
 | Away-time cap | 30 | minutes per absence |
 
-The minutes assume 3 clicks/s for 10 minutes, 1.5 until minute 30, then 0.3. A constant 4 clicks/s ends near minute 220; almost no clicks after minute 15 ends near 300. No simulated wait between purchases exceeds 8 minutes. Away time and decision delays are not modelled.
+The minutes assume 3 clicks/s for 10 minutes, 1.5 until minute 30, then 0.3. A constant 4 clicks/s ends near minute 245; almost no clicks after minute 15 ends near 335. The three simulated runs end at 321, 245 and 335 minutes. No simulated wait between purchases exceeds 8 minutes. Away time and decision delays are not modelled.
 
 ## Edge cases
 - Fast or multi-finger input: count at most 10 clicks per second [ASSUMPTION].
@@ -69,5 +69,6 @@ The minutes assume 3 clicks/s for 10 minutes, 1.5 until minute 30, then 0.3. A c
 - Do waits of up to 8 minutes late in the game feel calm or dull? Playtest.
 
 ## History
+- 2026-12-30: doubled the base cost of Mycelium, Gentle rain and Starlight, so their levels 1, 10 and 25 spread out after unlock (in the normal run: 2.7 to 4.5 minutes from level 1 to 10, and 8.3 to 22.2 from 10 to 25). The target playthrough widened to 3–6 hours.
 - 2026-12-27: added helpers, earlier Morning dew, new costs and thresholds, to remove waits of up to 42 minutes.
 - 2026-12-27: designed and implemented.
