@@ -113,6 +113,12 @@ impl Economy {
         self.lifetime >= THRESHOLDS[5]
     }
 
+    /// Seconds to the next stage (the ending, from stage 6) at the current income. `None` without income.
+    pub fn secs_to_next_stage(&self) -> Option<f64> {
+        let rate = self.rate();
+        (!self.ended() && rate > 0.0).then(|| (THRESHOLDS[self.stage() - 1] - self.lifetime) / rate)
+    }
+
     /// Continuous 0..=6, logarithmic between thresholds.
     pub fn growth(&self) -> f64 {
         if self.ended() {
@@ -299,6 +305,30 @@ mod tests {
             assert!((180.0..=305.0).contains(&minutes), "{normal:?} {keen:?} {idle:?}");
             assert!(wait <= 8 * 60, "{normal:?} {keen:?} {idle:?}");
         }
+    }
+
+    #[test]
+    fn estimate_is_essence_left_over_income() {
+        let e = Economy { lifetime: 40e3, levels: [0, 10, 0, 0, 0, 0], ..Default::default() };
+        assert_eq!(e.secs_to_next_stage(), Some(3000.0));
+    }
+
+    #[test]
+    fn estimate_is_unknown_without_income_or_after_the_ending() {
+        assert_eq!(Economy::default().secs_to_next_stage(), None);
+        let ended = Economy { lifetime: THRESHOLDS[5], levels: [0, 10, 0, 0, 0, 0], ..Default::default() };
+        assert_eq!(ended.secs_to_next_stage(), None);
+    }
+
+    #[test]
+    fn estimate_drops_after_buying_income_and_after_a_tap() {
+        let mut e = Economy { lifetime: 40e3, essence: 1e6, levels: [0, 10, 0, 0, 0, 0], ..Default::default() };
+        let before = e.secs_to_next_stage().unwrap();
+        assert!(e.buy(1));
+        let after_buy = e.secs_to_next_stage().unwrap();
+        assert!(after_buy < before, "{after_buy} !< {before}");
+        e.click();
+        assert!(e.secs_to_next_stage().unwrap() < after_buy);
     }
 
     #[test]
