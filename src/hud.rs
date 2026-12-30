@@ -11,21 +11,12 @@ use crate::finale::Finale;
 use crate::scene::{Look, stage_seen};
 use crate::tree::by_stage;
 use crate::menu::{Menu, MenuSystems, Screen};
-use crate::settings::{ADMIRE, PAUSE, Settings, TAP, key_name};
+use crate::settings::{ADMIRE, Device, PAUSE, Settings, TAP, key_name};
+use crate::theme::{self, BODY, CAPTION, DISPLAY, INK, INK_SOFT, LABEL, LEAF, PAPER, PAPER_DEEP, RULE};
 use crate::touch::{Gestures, Kind, Reactions, Swing, Touches, swing_after};
 use crate::world::Bought;
-use crate::{Game, save};
+use crate::{Game, save, shrink};
 
-// One translucent ink over whatever sky is behind it, and very little colour.
-const INK: Color = Color::srgba(0.03, 0.06, 0.09, 0.58);
-const INK_SOFT: Color = Color::srgba(0.03, 0.06, 0.09, 0.42);
-const INK_READY: Color = Color::srgba(0.03, 0.06, 0.09, 0.74);
-const INK_HOVER: Color = Color::srgba(0.08, 0.14, 0.18, 0.84);
-const TRACK: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
-const TEXT: Color = Color::srgb(0.97, 0.96, 0.93);
-const DIM: Color = Color::srgb(0.80, 0.83, 0.83);
-const SAGE: Color = Color::srgb(0.76, 0.87, 0.72);
-const SAND: Color = Color::srgb(0.92, 0.83, 0.62);
 /// Shop slot of the helper, after the upgrades.
 const HELPER: usize = UPGRADES.len();
 
@@ -56,7 +47,7 @@ struct Admiring(bool);
 #[derive(Component)]
 struct InGame;
 
-/// A backing that grows more solid when the player asks for it.
+/// A backing that turns to paper when pointed at, if the player asks for it.
 #[derive(Component)]
 struct Backing(Color);
 
@@ -65,6 +56,10 @@ struct ShopBar;
 
 #[derive(Component)]
 struct Corner;
+
+/// A text-only control in the corner or on the ending card; grows to a finger's size on phones.
+#[derive(Component)]
+struct Chip;
 
 #[derive(Component)]
 struct ShopButton(usize);
@@ -109,7 +104,7 @@ impl Plugin for HudPlugin {
             .init_resource::<Reactions>()
             .init_resource::<Gestures>()
             .add_systems(Startup, setup)
-            .add_systems(Update, (key_tap, announce, labels, shop, layout, ending, journey, float_text, fade, admire, backing).after(MenuSystems));
+            .add_systems(Update, (key_tap, announce, labels, shop, layout, touch_targets, ending, journey, float_text, fade, admire, backing).after(MenuSystems));
     }
 }
 
@@ -141,30 +136,8 @@ pub fn stage_line(e: &Economy) -> String {
     format!("{}   {}", STAGE_NAMES[e.stage() - 1], height_label(e.growth()))
 }
 
-fn shadow() -> TextShadow {
-    TextShadow { offset: Vec2::splat(1.0), color: Color::srgba(0.0, 0.0, 0.0, 0.35) }
-}
-
-fn text(size: f32, color: Color) -> impl Bundle {
-    (Text::default(), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(color), shadow())
-}
-
-fn rounded(radius: f32, padding: UiRect) -> Node {
-    Node { padding, border_radius: BorderRadius::all(px(radius)), ..default() }
-}
-
-/// A quiet word in the corner, tall enough to touch.
-fn corner(label: Label) -> impl Bundle {
-    (
-        Node { min_height: px(40), align_items: AlignItems::Center, ..rounded(20.0, UiRect::axes(px(14), px(8))) },
-        Button,
-        Hovered::default(),
-        BackgroundColor(INK_SOFT),
-        children![(label, text(15.0, TEXT), Pickable::IGNORE)],
-    )
-}
-
-fn setup(mut commands: Commands) {
+fn setup(mut commands: Commands, serif: Res<theme::Serif>) {
+    let font = serif.0.clone();
     // Everything behind the panels counts as tapping the tree, by mouse or finger.
     commands.spawn((
         Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() },
@@ -176,35 +149,40 @@ fn setup(mut commands: Commands) {
         observe(tap),
     ));
 
+    // The essence sheet: one paper sheet holding the number, the stage, the journey and the messages.
     commands.spawn((
         Chrome,
         InGame,
-        Backing(INK_SOFT),
+        Backing(PAPER),
         Node {
             position_type: PositionType::Absolute,
             top: px(14),
             left: px(14),
-            min_width: px(170),
+            min_width: px(190),
             max_width: percent(55),
             flex_direction: FlexDirection::Column,
-            row_gap: px(5),
-            ..rounded(18.0, UiRect::axes(px(16), px(12)))
+            row_gap: px(4),
+            padding: UiRect::axes(px(18), px(14)),
+            border_radius: BorderRadius::all(px(4)),
+            ..default()
         },
-        BackgroundColor(INK_SOFT),
+        BackgroundColor(PAPER),
         Pickable::IGNORE,
         children![
-            (Label::Essence, text(34.0, TEXT), Pickable::IGNORE),
-            (Label::Rate, text(14.0, DIM), Pickable::IGNORE),
-            (Label::Stage, text(15.0, SAGE), Pickable::IGNORE),
+            (Label::Essence, Text::default(), theme::text(DISPLAY, INK)),
+            (Label::Rate, Text::default(), theme::text(CAPTION, INK_SOFT)),
+            (Label::Stage, Text::default(), theme::text(LABEL, LEAF), Node { margin: UiRect::top(px(6)), ..default() }),
             (
-                Node { column_gap: px(4), margin: UiRect::top(px(3)), ..default() },
+                Node { column_gap: px(3), margin: UiRect::vertical(px(8)), ..default() },
                 Pickable::IGNORE,
                 Children::spawn(SpawnIter((0..6).map(|i| (
-                    Node { flex_grow: 1.0, height: px(5), border_radius: BorderRadius::MAX, ..default() },
-                    BackgroundColor(TRACK),
-                    children![(Segment(i), Node { height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(SAGE))],
+                    Node { flex_grow: 1.0, height: px(4), ..default() },
+                    BackgroundColor(RULE),
+                    children![(Segment(i), Node { height: percent(100), ..default() }, BackgroundColor(LEAF))],
                 )))),
             ),
+            (Label::Toast, Text::default(), theme::text(BODY, INK), TextLayout::justify(Justify::Left), Node { max_width: px(280), ..default() }),
+            (Label::Hint, Text::default(), theme::text(CAPTION, INK_SOFT), TextLayout::justify(Justify::Left)),
         ],
     ));
 
@@ -213,21 +191,22 @@ fn setup(mut commands: Commands) {
         .spawn((
             InGame,
             Corner,
-            Node { position_type: PositionType::Absolute, top: px(14), right: px(14), column_gap: px(8), row_gap: px(8), ..default() },
+            Backing(PAPER),
+            Node { position_type: PositionType::Absolute, top: px(14), right: px(14), column_gap: px(14), row_gap: px(4), padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(4)), ..default() },
+            BackgroundColor(PAPER),
             Pickable::IGNORE,
         ))
         .with_children(|row| {
             row.spawn((
                 Chrome,
-                corner(Label::Sound),
-                Backing(INK_SOFT),
+                chip(Label::Sound, font.clone()),
                 observe(|_: On<Activate>, mut game: ResMut<Game>, mut chime: MessageWriter<Chime>| {
                     chime.write(Chime::Menu);
                     game.muted = !game.muted;
                     save::store(&game);
                 }),
             ));
-            row.spawn((corner(Label::Admire), Backing(INK_SOFT), observe(
+            row.spawn((chip(Label::Admire, font.clone()), observe(
                 |_: On<Activate>, mut admiring: ResMut<Admiring>, mut chime: MessageWriter<Chime>| {
                     chime.write(Chime::Menu);
                     admiring.0 = !admiring.0;
@@ -236,8 +215,7 @@ fn setup(mut commands: Commands) {
             row.spawn((
                 Chrome,
                 Encore,
-                corner(Label::Encore),
-                Backing(INK_SOFT),
+                chip(Label::Encore, font.clone()),
                 observe(|_: On<Activate>, mut finale: ResMut<Finale>, mut look: ResMut<Look>, mut toast: ResMut<Toast>, mut chime: MessageWriter<Chime>| {
                     chime.write(Chime::Menu);
                     if finale.replay_growth().is_some() {
@@ -251,8 +229,7 @@ fn setup(mut commands: Commands) {
             ));
             row.spawn((
                 Chrome,
-                corner(Label::Pause),
-                Backing(INK_SOFT),
+                chip(Label::Pause, font.clone()),
                 observe(|_: On<Activate>, mut menu: ResMut<Menu>, mut chime: MessageWriter<Chime>| {
                     chime.write(Chime::Menu);
                     menu.go(Screen::Paused);
@@ -275,23 +252,25 @@ fn setup(mut commands: Commands) {
                     Node {
                         flex_direction: FlexDirection::Column,
                         justify_content: JustifyContent::Center,
-                        row_gap: px(3),
+                        row_gap: px(5),
                         min_height: px(50),
+                        padding: UiRect::axes(px(12), px(8)),
+                        border_radius: BorderRadius::all(px(4)),
                         display: Display::None,
-                        ..rounded(14.0, UiRect::axes(px(12), px(8)))
+                        ..default()
                     },
                     Button,
                     Hovered::default(),
                     ShopButton(i),
-                    BackgroundColor(INK_SOFT),
+                    BackgroundColor(PAPER),
                     children![
-                        (Label::Name(i), text(15.0, TEXT), Pickable::IGNORE),
-                        (Label::Detail(i), text(13.0, DIM), Pickable::IGNORE),
+                        (Label::Name(i), Text::default(), theme::face(font.clone(), LABEL, INK)),
+                        (Label::Detail(i), Text::default(), theme::text(CAPTION, INK_SOFT)),
                         (
-                            Node { height: px(2), border_radius: BorderRadius::MAX, ..default() },
-                            BackgroundColor(TRACK),
+                            Node { height: px(2), ..default() },
+                            BackgroundColor(RULE),
                             Pickable::IGNORE,
-                            children![(Saving(i), Node { height: percent(100), ..default() }, BackgroundColor(if i == HELPER { SAND } else { SAGE }), Pickable::IGNORE)],
+                            children![(Saving(i), Node { height: percent(100), ..default() }, BackgroundColor(if i == HELPER { INK } else { LEAF }), Pickable::IGNORE)],
                         ),
                     ],
                     observe(move |_: On<Activate>, mut game: ResMut<Game>, mut chime: MessageWriter<Chime>, mut bought: MessageWriter<Bought>| {
@@ -326,66 +305,48 @@ fn setup(mut commands: Commands) {
                 align_items: AlignItems::Center,
                 row_gap: px(10),
                 max_width: px(560),
-                ..rounded(24.0, UiRect::all(px(18)))
+                padding: UiRect::all(px(20)),
+                border_radius: BorderRadius::all(px(4)),
+                ..default()
             },
-            BackgroundColor(INK),
+            BackgroundColor(PAPER),
             children![
-                (Label::Ending, text(16.0, TEXT), TextLayout::justify(Justify::Center)),
+                (Label::Ending, Text::default(), theme::text(BODY, INK), TextLayout::justify(Justify::Center)),
                 (
-                    corner_text("Watch it grow again"),
+                    link("Watch it grow again", font.clone()),
                     observe(|_: On<Activate>, mut finale: ResMut<Finale>| finale.watch_again()),
                 ),
                 (
-                    corner_text("Keep admiring"),
+                    link("Keep admiring", font.clone()),
                     observe(|_: On<Activate>, mut toast: ResMut<Toast>| toast.admiring = true),
                 ),
             ],
         )],
     ));
-
-    // Centred messages that never block taps.
-    // Under the essence panel, clear of the canopy; its veil fades with the words.
-    commands.spawn((
-        InGame,
-        Label::Toast,
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(158),
-            left: px(14),
-            max_width: px(280),
-            ..rounded(16.0, UiRect::axes(px(14), px(9)))
-        },
-        Text::default(),
-        TextFont { font_size: FontSize::Px(20.0), ..default() },
-        TextColor(TEXT),
-        TextLayout::justify(Justify::Left),
-        shadow(),
-        BackgroundColor(INK.with_alpha(0.0)),
-        Pickable::IGNORE,
-    ));
-
-    commands.spawn((
-        InGame,
-        Node {
-            position_type: PositionType::Absolute,
-            top: percent(76.0),
-            left: px(24),
-            right: px(24),
-            justify_content: JustifyContent::Center,
-            ..default()
-        },
-        Pickable::IGNORE,
-        children![(Label::Hint, text(17.0, TEXT), TextLayout::justify(Justify::Center), Pickable::IGNORE)],
-    ));
 }
 
-fn corner_text(words: &'static str) -> impl Bundle {
+/// A word in the corner or on a sheet, tall enough to touch.
+fn chip(label: Label, font: Handle<Font>) -> impl Bundle {
     (
-        Node { min_height: px(40), align_items: AlignItems::Center, ..rounded(20.0, UiRect::axes(px(18), px(8))) },
+        Chip,
+        theme::button_frame(40.0, 0.0),
         Button,
         Hovered::default(),
-        BackgroundColor(INK_HOVER),
-        children![(Text::new(words), TextFont { font_size: FontSize::Px(15.0), ..default() }, TextColor(TEXT), Pickable::IGNORE)],
+        Backing(Color::NONE),
+        BackgroundColor(Color::NONE),
+        children![(label, Text::default(), theme::face(font, LABEL, INK))],
+    )
+}
+
+fn link(words: &'static str, font: Handle<Font>) -> impl Bundle {
+    (
+        Chip,
+        theme::button_frame(40.0, 0.0),
+        Button,
+        Hovered::default(),
+        Backing(Color::NONE),
+        BackgroundColor(Color::NONE),
+        children![(Text::new(words), theme::face(font, LABEL, INK))],
     )
 }
 
@@ -453,26 +414,25 @@ fn tap(
     commands.spawn((
         Node { position_type: PositionType::Absolute, left: px(at.x - 8.0 + aside), top: px(at.y - 30.0), ..default() },
         Text::new(format!("+{}", economy::format(gained))),
-        TextFont { font_size: FontSize::Px(15.0), ..default() },
-        TextColor(TEXT),
-        shadow(),
+        theme::text(LABEL, LEAF),
         Floating(0.0),
         InGame,
-        Pickable::IGNORE,
     ));
 }
 
+/// Floating numbers rise and fade; with reduced motion they only fade.
 fn float_text(
     mut commands: Commands,
     time: Res<Time>,
+    settings: Res<Settings>,
     mut q: Query<(Entity, &mut Floating, &mut Node, &mut TextColor)>,
 ) {
     for (entity, mut f, mut node, mut color) in &mut q {
         f.0 += time.delta_secs();
-        if let Val::Px(y) = node.top {
+        if let Val::Px(y) = node.top && !settings.reduce_motion {
             node.top = px(y - 26.0 * time.delta_secs());
         }
-        color.0 = TEXT.with_alpha(1.0 - f.0 / 1.4);
+        color.0 = LEAF.with_alpha(1.0 - f.0 / 1.4);
         if f.0 >= 1.4 {
             commands.entity(entity).despawn();
         }
@@ -524,15 +484,26 @@ fn announce(
     }
 }
 
-/// Messages breathe in and out instead of popping, veil included.
-fn fade(toast: Res<Toast>, time: Res<Time>, mut q: Query<(&Label, &mut TextColor, &mut TextShadow, &mut BackgroundColor)>) {
+/// Messages breathe in and out instead of popping; an empty message takes no room in the sheet.
+fn fade(toast: Res<Toast>, time: Res<Time>, mut q: Query<(&Label, &Text, &mut TextColor, &mut Node)>) {
     let now = time.elapsed_secs();
     let alpha = ((now - toast.since) / 0.8).min((toast.until - now) / 1.2).clamp(0.0, 1.0);
-    for (label, mut color, mut shade, mut veil) in &mut q {
-        if matches!(label, Label::Toast) {
-            color.0 = TEXT.with_alpha(alpha);
-            shade.color = Color::srgba(0.0, 0.0, 0.0, 0.5 * alpha);
-            veil.0 = INK.with_alpha(INK.alpha() * alpha);
+    for (label, text, mut color, mut node) in &mut q {
+        match label {
+            Label::Toast => {
+                color.0 = INK.with_alpha(alpha);
+                let display = if text.is_empty() { Display::None } else { Display::Flex };
+                if node.display != display {
+                    node.display = display;
+                }
+            }
+            Label::Hint => {
+                let display = if text.is_empty() { Display::None } else { Display::Flex };
+                if node.display != display {
+                    node.display = display;
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -652,11 +623,7 @@ fn shop(
                 commands.entity(entity).insert(Pop::default());
             }
         }
-        let fill = match (ready(i), hovered.get()) {
-            (true, true) => INK_HOVER,
-            (true, false) => INK_READY,
-            _ => INK_SOFT,
-        };
+        let fill = if hovered.get() { PAPER_DEEP } else { PAPER };
         color.set_if_neq(BackgroundColor(backed(fill, &settings)));
     }
     for (saving, mut node) in &mut savings {
@@ -669,21 +636,22 @@ fn shop(
     for (label, mut color) in &mut names {
         if let Label::Name(i) = *label {
             color.set_if_neq(TextColor(match (ready(i), i == HELPER) {
-                (true, true) => SAND,
-                (true, false) => TEXT,
-                _ => DIM,
+                (true, true) => LEAF,
+                (true, false) => INK,
+                _ => INK_SOFT,
             }));
         }
     }
 }
 
+/// With stronger backing, a sheet is fully opaque; transparent entries stay transparent.
 fn backed(ink: Color, settings: &Settings) -> Color {
-    if settings.contrast { ink.with_alpha(0.92) } else { ink }
+    if settings.contrast && ink.alpha() > 0.0 { ink.with_alpha(1.0) } else { ink }
 }
 
 fn backing(settings: Res<Settings>, mut q: Query<(&Backing, Option<&Hovered>, &mut BackgroundColor)>) {
     for (base, hovered, mut color) in &mut q {
-        let ink = if hovered.is_some_and(|h| h.get()) { INK_HOVER } else { base.0 };
+        let ink = if hovered.is_some_and(|h| h.get()) { PAPER_DEEP } else { base.0 };
         color.set_if_neq(BackgroundColor(backed(ink, &settings)));
     }
 }
@@ -697,7 +665,7 @@ fn layout(
     mut corner: Single<&mut Node, (With<Corner>, Without<ShopBar>, Without<ShopButton>)>,
 ) {
     let tall = window.width() < window.height() * 0.8;
-    // Side by side, the corner buttons would run into the essence panel on a phone.
+    // Side by side, the corner words would run into the essence sheet on a phone.
     let stack = if tall { FlexDirection::Column } else { FlexDirection::Row };
     if corner.flex_direction != stack {
         corner.flex_direction = stack;
@@ -718,6 +686,23 @@ fn layout(
         let width = if tall { percent(48) } else { percent(100) };
         if node.width != width {
             node.width = width;
+        }
+    }
+}
+
+/// Phones get finger-sized rows and words; the desktop HUD keeps its own size.
+fn touch_targets(
+    scale: Res<UiScale>,
+    settings: Res<Settings>,
+    device: Res<Device>,
+    mut nodes: Query<(&mut Node, Has<ShopButton>), Or<(With<Chip>, With<ShopButton>)>>,
+) {
+    let shrink = shrink(&settings);
+    for (mut node, shop) in &mut nodes {
+        let floor = theme::target(if shop { 50.0 } else { 40.0 }, scale.0, shrink, device.mobile);
+        let wanted = px(floor);
+        if node.min_height != wanted {
+            node.min_height = wanted;
         }
     }
 }

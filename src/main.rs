@@ -238,7 +238,7 @@ fn apply_resolution(percent: u8) {
 }
 
 /// How much smaller than the screen the canvas is laid out.
-fn shrink(settings: &Settings) -> f32 {
+pub fn shrink(settings: &Settings) -> f32 {
     if cfg!(target_arch = "wasm32") { f32::from(settings.resolution) / 100.0 } else { 1.0 }
 }
 
