@@ -33,7 +33,6 @@
     };
     const resumeOnGesture = () => audioContexts.forEach((c) => c.state === 'suspended' && c.resume());
     for (const type of ['pointerdown', 'keydown', 'touchend']) addEventListener(type, resumeOnGesture, true);
-    window.audioStates = () => audioContexts.map((c) => c.state);
   </script>
   <script type="module">
     import init from './infinitree.js';
