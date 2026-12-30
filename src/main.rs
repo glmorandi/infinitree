@@ -13,6 +13,7 @@ mod scene;
 mod settings;
 mod sources;
 mod textures;
+mod theme;
 mod touch;
 mod tree;
 mod wind;
@@ -280,7 +281,7 @@ fn main() {
         .insert_resource(settings)
         .insert_resource(device)
         .insert_resource(menu)
-        .add_plugins((scene::ScenePlugin, world::WorldPlugin, hud::HudPlugin, audio::AudioPlugin, menu::MenuPlugin, feel::FeelPlugin, quality::QualityPlugin, wind::WindPlugin, finale::FinalePlugin, moments::MomentsPlugin, sources::SourcesPlugin))
+        .add_plugins((theme::ThemePlugin, scene::ScenePlugin, world::WorldPlugin, hud::HudPlugin, audio::AudioPlugin, menu::MenuPlugin, feel::FeelPlugin, quality::QualityPlugin, wind::WindPlugin, finale::FinalePlugin, moments::MomentsPlugin, sources::SourcesPlugin))
         .add_systems(Update, (earn, fit_ui, keep_settings, loaded, resize_canvas))
 
         .run();
