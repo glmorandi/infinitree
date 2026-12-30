@@ -160,7 +160,7 @@ fn corner(label: Label) -> impl Bundle {
         Button,
         Hovered::default(),
         BackgroundColor(INK_SOFT),
-        children![(label, text(13.0, TEXT), Pickable::IGNORE)],
+        children![(label, text(15.0, TEXT), Pickable::IGNORE)],
     )
 }
 
@@ -185,6 +185,7 @@ fn setup(mut commands: Commands) {
             top: px(14),
             left: px(14),
             min_width: px(170),
+            max_width: percent(55),
             flex_direction: FlexDirection::Column,
             row_gap: px(5),
             ..rounded(18.0, UiRect::axes(px(16), px(12)))
@@ -192,14 +193,14 @@ fn setup(mut commands: Commands) {
         BackgroundColor(INK_SOFT),
         Pickable::IGNORE,
         children![
-            (Label::Essence, text(30.0, TEXT), Pickable::IGNORE),
-            (Label::Rate, text(12.0, DIM), Pickable::IGNORE),
-            (Label::Stage, text(13.0, SAGE), Pickable::IGNORE),
+            (Label::Essence, text(34.0, TEXT), Pickable::IGNORE),
+            (Label::Rate, text(14.0, DIM), Pickable::IGNORE),
+            (Label::Stage, text(15.0, SAGE), Pickable::IGNORE),
             (
                 Node { column_gap: px(4), margin: UiRect::top(px(3)), ..default() },
                 Pickable::IGNORE,
                 Children::spawn(SpawnIter((0..6).map(|i| (
-                    Node { flex_grow: 1.0, height: px(3), border_radius: BorderRadius::MAX, ..default() },
+                    Node { flex_grow: 1.0, height: px(5), border_radius: BorderRadius::MAX, ..default() },
                     BackgroundColor(TRACK),
                     children![(Segment(i), Node { height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(SAGE))],
                 )))),
@@ -284,8 +285,8 @@ fn setup(mut commands: Commands) {
                     ShopButton(i),
                     BackgroundColor(INK_SOFT),
                     children![
-                        (Label::Name(i), text(14.0, TEXT), Pickable::IGNORE),
-                        (Label::Detail(i), text(12.0, DIM), Pickable::IGNORE),
+                        (Label::Name(i), text(15.0, TEXT), Pickable::IGNORE),
+                        (Label::Detail(i), text(13.0, DIM), Pickable::IGNORE),
                         (
                             Node { height: px(2), border_radius: BorderRadius::MAX, ..default() },
                             BackgroundColor(TRACK),
@@ -329,7 +330,7 @@ fn setup(mut commands: Commands) {
             },
             BackgroundColor(INK),
             children![
-                (Label::Ending, text(14.0, TEXT), TextLayout::justify(Justify::Center)),
+                (Label::Ending, text(16.0, TEXT), TextLayout::justify(Justify::Center)),
                 (
                     corner_text("Watch it grow again"),
                     observe(|_: On<Activate>, mut finale: ResMut<Finale>| finale.watch_again()),
@@ -343,21 +344,39 @@ fn setup(mut commands: Commands) {
     ));
 
     // Centred messages that never block taps.
-    for (label, top, size) in [(Label::Toast, 18.0, 20.0), (Label::Hint, 76.0, 15.0)] {
-        commands.spawn((
-            InGame,
-            Node {
-                position_type: PositionType::Absolute,
-                top: percent(top),
-                left: px(24),
-                right: px(24),
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            Pickable::IGNORE,
-            children![(label, text(size, TEXT), TextLayout::justify(Justify::Center), Pickable::IGNORE)],
-        ));
-    }
+    // Under the essence panel, clear of the canopy; its veil fades with the words.
+    commands.spawn((
+        InGame,
+        Label::Toast,
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(158),
+            left: px(14),
+            max_width: px(280),
+            ..rounded(16.0, UiRect::axes(px(14), px(9)))
+        },
+        Text::default(),
+        TextFont { font_size: FontSize::Px(20.0), ..default() },
+        TextColor(TEXT),
+        TextLayout::justify(Justify::Left),
+        shadow(),
+        BackgroundColor(INK.with_alpha(0.0)),
+        Pickable::IGNORE,
+    ));
+
+    commands.spawn((
+        InGame,
+        Node {
+            position_type: PositionType::Absolute,
+            top: percent(76.0),
+            left: px(24),
+            right: px(24),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        Pickable::IGNORE,
+        children![(Label::Hint, text(17.0, TEXT), TextLayout::justify(Justify::Center), Pickable::IGNORE)],
+    ));
 }
 
 fn corner_text(words: &'static str) -> impl Bundle {
@@ -366,7 +385,7 @@ fn corner_text(words: &'static str) -> impl Bundle {
         Button,
         Hovered::default(),
         BackgroundColor(INK_HOVER),
-        children![(Text::new(words), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(TEXT), Pickable::IGNORE)],
+        children![(Text::new(words), TextFont { font_size: FontSize::Px(15.0), ..default() }, TextColor(TEXT), Pickable::IGNORE)],
     )
 }
 
@@ -506,15 +525,16 @@ fn announce(
     }
 }
 
-/// Messages breathe in and out instead of popping.
-fn fade(toast: Res<Toast>, time: Res<Time>, mut q: Query<(&Label, &mut TextColor, &mut TextShadow)>) {
+/// Messages breathe in and out instead of popping, veil included.
+fn fade(toast: Res<Toast>, time: Res<Time>, mut q: Query<(&Label, &mut TextColor, &mut TextShadow, &mut BackgroundColor)>) {
     let now = time.elapsed_secs();
     let alpha = ((now - toast.since) / 0.8).min((toast.until - now) / 1.2).clamp(0.0, 1.0);
-    for (label, mut color, mut shade) in &mut q {
+    for (label, mut color, mut shade, mut veil) in &mut q {
         if matches!(label, Label::Toast) {
             color.0 = TEXT.with_alpha(alpha);
             shade.color = Color::srgba(0.0, 0.0, 0.0, 0.5 * alpha);
         }
+            veil.0 = INK.with_alpha(INK.alpha() * alpha);
     }
 }
 
