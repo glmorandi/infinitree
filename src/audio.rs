@@ -7,6 +7,7 @@ use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
 
 use crate::Game;
+use crate::economy::HELPERS;
 use crate::menu::{Menu, Screen};
 use crate::settings::Settings;
 use crate::tree::Rng;
@@ -25,6 +26,8 @@ const LAYER_PITCHES: [[f32; 5]; 4] = [
 const FADE: f32 = 8.0;
 /// Nature-only rest, in seconds, between a layer leaving and the next one entering.
 const REST: (f32, f32) = (20.0, 40.0);
+/// Helper chimes stay under the sound effects, so a few of them never drown the taps.
+const HELPER_VOLUME: f32 = 0.4;
 const TAU: f32 = std::f32::consts::TAU;
 
 #[derive(Resource)]
@@ -54,6 +57,7 @@ struct Score {
     next: Option<usize>,
     audible: Option<usize>,
     wait: f32,
+    chimes: [f32; HELPERS.len()],
     rng: Rng,
 }
 
@@ -76,7 +80,7 @@ impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Chime>()
             .add_systems(Startup, setup)
-            .add_systems(Update, (start_loops, play, arrange, mix));
+            .add_systems(Update, (start_loops, play, arrange, helper_chimes, mix));
     }
 }
 
@@ -234,7 +238,17 @@ fn layer_for(stage: usize) -> Option<usize> {
 
 impl Score {
     fn new(seed: u64) -> Self {
-        Self { stage: 0, next: None, audible: None, wait: 0.0, rng: Rng(seed) }
+        Self { stage: 0, next: None, audible: None, wait: 0.0, chimes: [0.0; HELPERS.len()], rng: Rng(seed) }
+    }
+
+    /// Whether a helper chimes this frame. Each chime is followed by a 20 to 40 s rest.
+    fn chime_due(&mut self, helper: usize, dt: f32) -> bool {
+        self.chimes[helper] -= dt;
+        if self.chimes[helper] > 0.0 {
+            return false;
+        }
+        self.chimes[helper] = self.rng.range(REST.0, REST.1);
+        true
     }
 
     /// The layer that is fully audible now. A stage change fades the old layer out, then rests before the new one.
@@ -259,6 +273,24 @@ impl Score {
 fn ramp(gain: f32, target: f32, dt: f32) -> f32 {
     let step = dt / FADE;
     if (target - gain).abs() <= step { target } else { gain + step * (target - gain).signum() }
+}
+
+/// Each joined helper sounds its own note of the pentatonic scale, now and then.
+fn helper_chimes(
+    mut commands: Commands,
+    mut score: ResMut<Score>,
+    sounds: Res<Sounds>,
+    game: Res<Game>,
+    settings: Res<Settings>,
+    time: Res<Time<Real>>,
+) {
+    let loud = level(&game, &settings, settings.effects) * HELPER_VOLUME;
+    for helper in 0..game.economy.helpers {
+        if score.chime_due(helper, time.delta_secs()) && loud > 0.0 {
+            let source = sounds.pluck[helper % sounds.pluck.len()].clone();
+            commands.spawn((Effect, AudioPlayer(source), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(loud))));
+        }
+    }
 }
 
 fn arrange(game: Res<Game>, mut score: ResMut<Score>, time: Res<Time<Real>>, mut loops: Query<&mut Looping>) {
@@ -372,6 +404,14 @@ mod tests {
         let (silence, layer) = first_heard(&mut score, 3);
         assert_eq!(layer, 1);
         assert!((28..=48).contains(&silence), "silence {silence}");
+    }
+
+    #[test]
+    fn a_helper_chimes_then_rests_20_to_40_seconds() {
+        let mut score = Score::new(5);
+        assert!(score.chime_due(0, 1.0));
+        let rest = (1..=100).find(|_| score.chime_due(0, 1.0)).expect("the helper chimes again");
+        assert!((20..=40).contains(&rest), "rest {rest}");
     }
 
     #[test]
