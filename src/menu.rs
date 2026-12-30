@@ -525,6 +525,12 @@ fn draw(
                     Screen::Playing => {}
                 }
             });
+            if screen == Screen::Title {
+                root.spawn((
+                    Node { position_type: PositionType::Absolute, left: px(16), bottom: px(12), ..default() },
+                    children![words(concat!("v", env!("CARGO_PKG_VERSION")), 12.0, DIM)],
+                ));
+            }
         });
 }
 
