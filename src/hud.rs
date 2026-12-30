@@ -533,8 +533,8 @@ fn fade(toast: Res<Toast>, time: Res<Time>, mut q: Query<(&Label, &mut TextColor
         if matches!(label, Label::Toast) {
             color.0 = TEXT.with_alpha(alpha);
             shade.color = Color::srgba(0.0, 0.0, 0.0, 0.5 * alpha);
-        }
             veil.0 = INK.with_alpha(INK.alpha() * alpha);
+        }
     }
 }
 
