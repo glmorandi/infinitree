@@ -407,11 +407,11 @@ fn setup(
             ChildOf(land),
         ));
     };
-    layer(scatter(1_100 / detail, 0.28, 4.0, 0.045, 0.004, &GRASS, false, 1), 0.0);
-    layer(scatter(3_500 / detail, 2.2, 28.0, 0.11, 0.015, &GRASS, false, 2), 0.0);
+    layer(scatter(1_100 / detail, 0.28, 4.0, 0.045, 0.005, &GRASS, false, 1), 0.0);
+    layer(scatter(3_500 / detail, 2.2, 28.0, 0.11, 0.019, &GRASS, false, 2), 0.0);
     let tufts = commands
         .spawn((
-            Mesh3d(meshes.add(scatter(3_000 / detail, 2.2, 20.0, 0.11, 0.015, &GRASS, false, 6))),
+            Mesh3d(meshes.add(scatter(3_000 / detail, 2.2, 20.0, 0.11, 0.019, &GRASS, false, 6))),
             MeshMaterial3d(soft.clone()),
             NotShadowCaster,
         ))
@@ -944,6 +944,23 @@ mod tests {
             .map(|(r, a)| tuft_density(r * a.cos(), r * a.sin()))
             .collect();
         assert!(mean(&bases) > mean(&even) * 1.1, "tufts {} against an even {}", mean(&bases), mean(&even));
+    }
+
+    #[test]
+    fn a_blade_stays_three_flat_triangles_with_its_base_held_to_the_soil() {
+        let count = 40;
+        let mesh = scatter(count, 2.2, 20.0, 0.11, 0.015, &GRASS, false, 6);
+        assert_eq!(mesh.count_vertices(), count * 9, "no vertex beyond the three triangles");
+        assert_eq!(mesh.indices().map(|i| i.len()), Some(count * 9));
+        let (_, colours) = corners(&mesh);
+        for blade in 0..count {
+            for k in 0..3 {
+                let v = blade * 9 + k * 3;
+                assert_eq!(colours[v][3], 0.0, "blade {blade}, triangle {k}: base is held");
+                assert_eq!(colours[v + 1][3], 0.0, "blade {blade}, triangle {k}: base is held");
+                assert_eq!(colours[v + 2][3], 1.0, "blade {blade}, triangle {k}: tip moves in the wind");
+            }
+        }
     }
 
     #[test]
