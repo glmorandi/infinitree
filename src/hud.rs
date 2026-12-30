@@ -159,7 +159,7 @@ fn corner(label: Label) -> impl Bundle {
         Button,
         Hovered::default(),
         BackgroundColor(INK_SOFT),
-        children![(label, text(13.0, TEXT), Pickable::IGNORE)],
+        children![(label, text(15.0, TEXT), Pickable::IGNORE)],
     )
 }
 
@@ -180,6 +180,7 @@ fn setup(mut commands: Commands) {
             top: px(14),
             left: px(14),
             min_width: px(170),
+            max_width: percent(55),
             flex_direction: FlexDirection::Column,
             row_gap: px(5),
             ..rounded(18.0, UiRect::axes(px(16), px(12)))
@@ -187,14 +188,14 @@ fn setup(mut commands: Commands) {
         BackgroundColor(INK_SOFT),
         Pickable::IGNORE,
         children![
-            (Label::Essence, text(30.0, TEXT), Pickable::IGNORE),
-            (Label::Rate, text(12.0, DIM), Pickable::IGNORE),
-            (Label::Stage, text(13.0, SAGE), Pickable::IGNORE),
+            (Label::Essence, text(34.0, TEXT), Pickable::IGNORE),
+            (Label::Rate, text(14.0, DIM), Pickable::IGNORE),
+            (Label::Stage, text(15.0, SAGE), Pickable::IGNORE),
             (
                 Node { column_gap: px(4), margin: UiRect::top(px(3)), ..default() },
                 Pickable::IGNORE,
                 Children::spawn(SpawnIter((0..6).map(|i| (
-                    Node { flex_grow: 1.0, height: px(3), border_radius: BorderRadius::MAX, ..default() },
+                    Node { flex_grow: 1.0, height: px(5), border_radius: BorderRadius::MAX, ..default() },
                     BackgroundColor(TRACK),
                     children![(Segment(i), Node { height: percent(100), border_radius: BorderRadius::MAX, ..default() }, BackgroundColor(SAGE))],
                 )))),
@@ -279,8 +280,8 @@ fn setup(mut commands: Commands) {
                     ShopButton(i),
                     BackgroundColor(INK_SOFT),
                     children![
-                        (Label::Name(i), text(14.0, TEXT), Pickable::IGNORE),
-                        (Label::Detail(i), text(12.0, DIM), Pickable::IGNORE),
+                        (Label::Name(i), text(15.0, TEXT), Pickable::IGNORE),
+                        (Label::Detail(i), text(13.0, DIM), Pickable::IGNORE),
                         (
                             Node { height: px(2), border_radius: BorderRadius::MAX, ..default() },
                             BackgroundColor(TRACK),
@@ -324,7 +325,7 @@ fn setup(mut commands: Commands) {
             },
             BackgroundColor(INK),
             children![
-                (Label::Ending, text(14.0, TEXT), TextLayout::justify(Justify::Center)),
+                (Label::Ending, text(16.0, TEXT), TextLayout::justify(Justify::Center)),
                 (
                     corner_text("Watch it grow again"),
                     observe(|_: On<Activate>, mut finale: ResMut<Finale>| finale.watch_again()),
@@ -379,7 +380,7 @@ fn corner_text(words: &'static str) -> impl Bundle {
         Button,
         Hovered::default(),
         BackgroundColor(INK_HOVER),
-        children![(Text::new(words), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(TEXT), Pickable::IGNORE)],
+        children![(Text::new(words), TextFont { font_size: FontSize::Px(15.0), ..default() }, TextColor(TEXT), Pickable::IGNORE)],
     )
 }
 
