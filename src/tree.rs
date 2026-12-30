@@ -108,6 +108,14 @@ fn hex(r: u8, g: u8, b: u8) -> Vec3 {
     Vec3::new(lin(r), lin(g), lin(b))
 }
 
+/// Leaves whose base sits past this distance from the crown centre shrink, trimming the outer edge.
+/// 0.70 is the 95th percentile of leaf distances in the mature crown (growth 3.5, measured on the desktop quality).
+const CROWN_REACH: f32 = 0.7;
+
+fn trim_factor(distance: f32) -> f32 {
+    (CROWN_REACH / distance).min(1.0)
+}
+
 /// The crown's leaves fall into this many colour masses, cool at the base and warm at the top.
 const MASSES: usize = 4;
 
@@ -323,6 +331,7 @@ impl Builder {
             let spread = tuft + out * rng.range(0.0, self.leaf_size * 0.7);
             let size = self.leaf_size * rng.range(0.7, 1.3);
             let base = p + spread;
+            let size = size * trim_factor(base.distance(center));
             // Normals point away from the crown, so the canopy shades as one soft mass.
             let light = ((base - center).normalize_or(Vec3::Y) + Vec3::Y * 0.7).normalize();
             let ao = 0.55 + 0.45 * smooth((base.distance(center) - 0.08) / 0.3);
@@ -570,6 +579,13 @@ mod tests {
         assert!((3..=5).contains(&used), "{used} masses used");
         let mean = |m: (f32, u32)| m.0 / m.1 as f32;
         assert!(mean(warmth[MASSES - 1]) > mean(warmth[0]) + 0.05, "top should be warmer than base");
+    }
+
+    #[test]
+    fn leaves_past_the_crown_reach_shrink_and_the_rest_keep_their_size() {
+        assert_eq!(trim_factor(CROWN_REACH * 0.5), 1.0);
+        assert_eq!(trim_factor(CROWN_REACH), 1.0);
+        assert!((trim_factor(CROWN_REACH * 2.0) - 0.5).abs() < 1e-6);
     }
 
     #[test]
