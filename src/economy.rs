@@ -118,10 +118,10 @@ impl Economy {
         self.lifetime >= THRESHOLDS[5]
     }
 
-    /// Seconds to the next stage (the ending, from stage 6) at the current income. `None` without income.
-    pub fn secs_to_next_stage(&self) -> Option<f64> {
-        let rate = self.rate();
-        (!self.ended() && rate > 0.0).then(|| (THRESHOLDS[self.stage() - 1] - self.lifetime) / rate)
+    /// Seconds to the next stage (the ending, from stage 6) at passive income plus `taps_per_sec` taps. `None` without income.
+    pub fn secs_to_next_stage(&self, taps_per_sec: f64) -> Option<f64> {
+        let income = self.rate() + taps_per_sec * self.click_value();
+        (!self.ended() && income > 0.0).then(|| (THRESHOLDS[self.stage() - 1] - self.lifetime) / income)
     }
 
     /// Continuous 0..=6, logarithmic between thresholds.
@@ -272,17 +272,20 @@ mod tests {
     }
 
     fn play(clicks: impl Fn(u32) -> f64) -> (f64, u32) {
-        play_watched(clicks, |_, _| {})
+        play_watched(clicks, |_, _, _| {})
     }
 
     /// Plays like a person: the best value, or something affordable if that is over 90 s away.
-    /// `watch` sees the economy after each second's purchases.
+    /// `watch` sees the economy after each second's purchases, with the taps per second of the last five.
     /// Returns minutes to the ending and the longest wait between purchases, in seconds.
-    fn play_watched(clicks: impl Fn(u32) -> f64, mut watch: impl FnMut(u32, &Economy)) -> (f64, u32) {
+    fn play_watched(clicks: impl Fn(u32) -> f64, mut watch: impl FnMut(u32, &Economy, f64)) -> (f64, u32) {
         let mut e = Economy::default();
         let (mut bought_at, mut longest) = (0, 0);
+        let mut last_five = [0.0f64; 5];
         for t in 0..40_000u32 {
             let cps = clicks(t);
+            last_five[t as usize % 5] = cps;
+            let taps_per_sec = last_five.iter().sum::<f64>() / 5.0;
             let before = e.lifetime;
             e.tick(1.0);
             e.earn(cps * e.click_value());
@@ -310,28 +313,30 @@ mod tests {
                 longest = longest.max(t - bought_at);
                 bought_at = t;
             }
-            watch(t, &e);
+            watch(t, &e, taps_per_sec);
         }
         (f64::INFINITY, longest)
     }
 
+    /// While the tap rate holds, buying and tapping only shorten the estimate.
     #[test]
-    fn estimate_never_rises_during_a_simulated_playthrough() {
+    fn estimate_never_rises_while_taps_hold_steady() {
         let curves: [fn(u32) -> f64; 3] = [
             |t| if t < 600 { 3.0 } else if t < 1800 { 1.5 } else { 0.3 },
             |_| 4.0,
             |t| if t < 900 { 3.0 } else { 0.02 },
         ];
         for clicks in curves {
-            let mut previous: Option<(usize, f64)> = None;
-            play_watched(clicks, |t, e| {
-                let (stage, estimate) = (e.stage(), e.secs_to_next_stage());
-                if let (Some((s, before)), Some(now)) = (previous, estimate)
+            let mut previous: Option<(usize, f64, f64)> = None;
+            play_watched(clicks, |t, e, taps| {
+                let (stage, estimate) = (e.stage(), e.secs_to_next_stage(taps));
+                if let (Some((s, was_taps, before)), Some(now)) = (previous, estimate)
                     && s == stage
+                    && was_taps == taps
                 {
                     assert!(now <= before + 1e-9, "estimate rose from {before} to {now} at {t}s in stage {stage}");
                 }
-                previous = estimate.map(|now| (stage, now));
+                previous = estimate.map(|now| (stage, taps, now));
             });
         }
     }
@@ -350,25 +355,40 @@ mod tests {
     #[test]
     fn estimate_is_essence_left_over_income() {
         let e = Economy { lifetime: 40e3, levels: [0, 10, 0, 0, 0, 0], ..Default::default() };
-        assert_eq!(e.secs_to_next_stage(), Some(3000.0));
+        assert_eq!(e.secs_to_next_stage(0.0), Some(3000.0));
+    }
+
+    #[test]
+    fn estimate_adds_tapped_essence_to_passive_income() {
+        let e = Economy { lifetime: 40e3, levels: [0, 10, 0, 0, 0, 0], ..Default::default() };
+        // 20/s passive, plus 2 taps a second at 2.0 per tap (1.0 hand + 5% of the rate).
+        assert_eq!(e.secs_to_next_stage(2.0), Some(2500.0));
     }
 
     #[test]
     fn estimate_is_unknown_without_income_or_after_the_ending() {
-        assert_eq!(Economy::default().secs_to_next_stage(), None);
+        assert_eq!(Economy::default().secs_to_next_stage(0.0), None);
         let ended = Economy { lifetime: THRESHOLDS[5], levels: [0, 10, 0, 0, 0, 0], ..Default::default() };
-        assert_eq!(ended.secs_to_next_stage(), None);
+        assert_eq!(ended.secs_to_next_stage(2.0), None);
     }
 
     #[test]
     fn estimate_drops_after_buying_income_and_after_a_tap() {
         let mut e = Economy { lifetime: 40e3, essence: 1e6, levels: [0, 10, 0, 0, 0, 0], ..Default::default() };
-        let before = e.secs_to_next_stage().unwrap();
+        let before = e.secs_to_next_stage(2.0).unwrap();
         assert!(e.buy(1));
-        let after_buy = e.secs_to_next_stage().unwrap();
+        let after_buy = e.secs_to_next_stage(2.0).unwrap();
         assert!(after_buy < before, "{after_buy} !< {before}");
         e.click();
-        assert!(e.secs_to_next_stage().unwrap() < after_buy);
+        assert!(e.secs_to_next_stage(2.0).unwrap() < after_buy);
+    }
+
+    #[test]
+    fn watering_can_shortens_the_estimate_when_tapping() {
+        let mut e = Economy { lifetime: 40e3, essence: 1e6, levels: [0, 10, 0, 0, 0, 0], ..Default::default() };
+        let before = e.secs_to_next_stage(2.0).unwrap();
+        assert!(e.buy(0));
+        assert!(e.secs_to_next_stage(2.0).unwrap() < before);
     }
 
     #[test]
