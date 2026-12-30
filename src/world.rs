@@ -55,6 +55,23 @@ struct Zenith;
 #[derive(Component)]
 struct Sun;
 
+const SUN_DISTANCE: f32 = 190.0;
+const SUN_RADIUS: f32 = 6.0;
+/// Camera space, on the lit side and in the open band between the top buttons and the upgrade panels.
+const SUN_IN_VIEW: Vec3 = Vec3::new(75.0, 35.0, -SUN_DISTANCE);
+
+fn sun_in_view(golden: f32) -> Vec3 {
+    SUN_IN_VIEW - Vec3::Y * 12.0 * golden
+}
+
+/// Normalised device coordinates of a world point, for Bevy's default 45 degree vertical field of view.
+#[cfg(test)]
+fn sun_ndc(camera: &Transform, aspect: f32, point: Vec3) -> Vec2 {
+    let p = camera.to_matrix().inverse().transform_point3(point);
+    let tan = (PI / 8.0).tan();
+    Vec2::new(p.x / (-p.z * tan * aspect), p.y / (-p.z * tan))
+}
+
 #[derive(Component)]
 struct Mountain(f32);
 
@@ -155,13 +172,22 @@ fn sky(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: 
     commands.spawn((Zenith, Mesh3d(meshes.add(dome())), MeshMaterial3d(zenith), Transform::default(), NotShadowCaster));
 
     let sun = materials.add(unlit(Color::linear_rgb(9.0, 6.5, 3.5)));
-    commands.spawn((
-        Sun,
-        Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(3).unwrap())),
-        MeshMaterial3d(sun),
-        Transform::from_xyz(48.0, 58.0, -190.0).with_scale(Vec3::splat(6.0)),
-        NotShadowCaster,
-    ));
+    // Behind the disc and scaled with it, so the halo fades out with the sun.
+    let halo = materials.add(StandardMaterial { alpha_mode: AlphaMode::Blend, ..unlit(Color::linear_rgba(1.0, 0.8, 0.5, 0.07)) });
+    commands
+        .spawn((
+            Sun,
+            Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(3).unwrap())),
+            MeshMaterial3d(sun),
+            Transform::from_xyz(48.0, 58.0, -190.0).with_scale(Vec3::splat(6.0)),
+            NotShadowCaster,
+        ))
+        .with_child((
+            Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap())),
+            MeshMaterial3d(halo),
+            Transform::from_xyz(0.0, 0.0, -3.0).with_scale(Vec3::splat(1.7)),
+            NotShadowCaster,
+        ));
 
     // Two ridges; the farther one fades more into the sky.
     for (radius, height, haze, seed) in [(96.0, 15.0, 0.45, 31), (125.0, 28.0, 0.72, 32)] {
@@ -190,8 +216,9 @@ fn tint(
     sun_material: Single<&MeshMaterial3d<StandardMaterial>, With<Sun>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     zenith: Single<&MeshMaterial3d<StandardMaterial>, With<Zenith>>,
-    mut sun: Single<&mut Transform, (With<Sun>, Without<Mountain>)>,
-    mut mountains: Query<(&Mountain, &MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility)>,
+    camera: Single<&Transform, (With<Camera3d>, Without<Sun>)>,
+    mut sun: Single<&mut Transform, (With<Sun>, Without<Mountain>, Without<Camera3d>)>,
+    mut mountains: Query<(&Mountain, &MeshMaterial3d<StandardMaterial>, &mut Transform, &mut Visibility), (Without<Sun>, Without<Camera3d>)>,
     mut last: Local<Option<(Color, f32)>>,
 ) {
     let g = look.shown;
@@ -217,11 +244,11 @@ fn tint(
             .mix(&Color::linear_rgb(12.0, 5.0, 1.8), golden)
             .mix(&Color::linear_rgb(2.4, 2.7, 3.4), night);
     }
-    sun.translation.y = 58.0 - 30.0 * golden;
+    sun.translation = camera.transform_point(sun_in_view(golden));
     if let Some(mut m) = materials.get_mut(&zenith.0) {
         m.base_color = Color::LinearRgba((top.to_linear() * (1.3 - 0.3 * night)).with_alpha(1.0));
     }
-    sun.scale = Vec3::splat(6.0 * (1.0 - ((g - 3.8) / 0.8).clamp(0.0, 1.0)).max(0.001));
+    sun.scale = Vec3::splat(SUN_RADIUS * (1.0 - ((g - 3.8) / 0.8).clamp(0.0, 1.0)).max(0.001));
     let gone = ((g - 3.0) / 0.5).clamp(0.0, 1.0);
     for (mountain, material, mut t, mut visibility) in &mut mountains {
         if let Some(mut m) = materials.get_mut(&material.0) {
@@ -651,6 +678,31 @@ mod tests {
     #[test]
     fn every_rainbow_colour_is_a_number() {
         assert!(rainbow_bands().colors.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn sun_disc_stays_whole_and_clear_of_the_hud_at_the_middle_of_the_sway() {
+        let aspect = 1.6;
+        let radius = SUN_RADIUS / (SUN_DISTANCE * (PI / 8.0).tan());
+        let cameras = [
+            (Vec3::new(0.0, 0.6, 1.36), Vec3::new(0.0, 0.29, 0.0)),
+            (Vec3::new(0.0, 3.8, 16.7), Vec3::new(0.0, 3.1, 0.0)),
+            (Vec3::new(0.0, 16.6, 99.0), Vec3::new(0.0, 13.8, 0.0)),
+        ];
+        for golden in [0.0, 1.0] {
+            for (eye, target) in cameras {
+                let camera = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+                let centre = sun_ndc(&camera, aspect, camera.transform_point(sun_in_view(golden)));
+                assert!(clear_of_hud(centre, radius), "golden {golden}, eye {eye:?}: disc at {centre:?}");
+            }
+        }
+    }
+
+    fn clear_of_hud(c: Vec2, r: f32) -> bool {
+        let inside = c.x.abs() + r < 1.0 && c.y.abs() + r < 1.0;
+        let above_or_left_of_buttons = c.y + r < 0.78 || c.x + r < 0.29;
+        let above_or_left_of_panels = c.y - r > 0.05 || c.x + r < 0.47;
+        inside && c.x > 0.0 && above_or_left_of_buttons && above_or_left_of_panels
     }
 
     #[test]
