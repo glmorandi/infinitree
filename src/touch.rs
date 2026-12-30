@@ -35,6 +35,8 @@ const BIG_GAP: f32 = 60.0;
 const VARIATIONS: u32 = 3;
 /// Shortcut: a guess until measured on a phone; the sparks of one touch must stay under it.
 const MAX_SPARKS: usize = 160;
+/// A touch that strays farther than this from where it began is a drag, not a tap.
+const DRAG_LIMIT: f32 = 10.0;
 
 /// A place in the world that answers a touch. `at` and `reach` are in the entity's own units.
 #[derive(Component, Clone, Copy)]
@@ -106,6 +108,19 @@ impl Reactions {
 /// Whether `extra` more sparks fit under the cap alongside `existing`.
 pub fn room(existing: usize, extra: usize) -> bool {
     existing + extra <= MAX_SPARKS
+}
+
+/// Whether a touch that strayed `travel` px from where it began still counts as a tap.
+pub fn is_tap(travel: f32) -> bool {
+    travel <= DRAG_LIMIT
+}
+
+/// The touch in progress on the tree: where it began, how far it has strayed, and whether a finger is down.
+#[derive(Resource, Default)]
+pub struct Gesture {
+    pub origin: Vec2,
+    pub travel: f32,
+    pub down: bool,
 }
 
 /// Everything a touch needs to find what it landed on and answer it.
@@ -256,5 +271,11 @@ mod tests {
     fn sparks_stop_at_the_global_cap() {
         assert!(room(MAX_SPARKS - 10, 10));
         assert!(!room(MAX_SPARKS - 9, 10));
+    }
+
+    #[test]
+    fn a_touch_that_strays_more_than_10_px_is_a_drag_not_a_tap() {
+        assert!(is_tap(10.0));
+        assert!(!is_tap(10.5));
     }
 }
