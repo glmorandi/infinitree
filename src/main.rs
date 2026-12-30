@@ -94,6 +94,16 @@ impl Game {
         self.preview = false;
     }
 
+    /// Plays from `lifetime` without saving, as `?grow=` does.
+    pub fn preview_at(&mut self, lifetime: f64) {
+        self.economy = Economy { essence: lifetime, lifetime, ..Default::default() };
+        // Helpers from earlier stages have already joined.
+        let stage = self.economy.stage();
+        let ended = self.economy.ended();
+        self.economy.helpers = economy::HELPERS.iter().filter(|h| h.stage < stage || ended).count();
+        self.preview = true;
+    }
+
     /// Returns the Essence gained, or nothing above the tap rate cap.
     pub fn tap(&mut self, now: f64) -> Option<f64> {
         if now - self.taps.0 >= 1.0 {
@@ -236,11 +246,7 @@ fn main() {
     game.mobile = is_mobile();
     #[cfg(all(debug_assertions, target_arch = "wasm32"))]
     if let Some(lifetime) = preview() {
-        game.economy = Economy { essence: lifetime, lifetime, ..Default::default() };
-        // Helpers from earlier stages have already joined.
-        let stage = game.economy.stage();
-        game.economy.helpers = economy::HELPERS.iter().filter(|h| h.stage < stage || game.economy.ended()).count();
-        game.preview = true;
+        game.preview_at(lifetime);
     }
     let device = Device { mobile: game.mobile, cores: cores(), pixel_ratio: pixel_ratio() };
     let settings = save::read_settings().map_or_else(|| Settings::new(device), |t| Settings::decode(&t, device));
