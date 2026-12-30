@@ -201,7 +201,7 @@ pub fn format(n: f64) -> String {
         n /= 1000.0;
         u += 1;
     }
-    let decimals = if u == 0 || n >= 99.95 { 0 } else if n >= 9.995 { 1 } else { 2 };
+    let decimals = if n >= 99.95 || (u == 0 && n >= 1.0) { 0 } else if u == 0 || n >= 9.995 { 1 } else { 2 };
     format!("{n:.decimals$}{}", UNITS[u])
 }
 
@@ -409,6 +409,7 @@ mod tests {
     #[test]
     fn formats_large_numbers() {
         assert_eq!(format(7.0), "7");
+        assert_eq!(format(0.5), "0.5");
         assert_eq!(format(999.6), "1.00K");
         assert_eq!(format(53_000.0), "53.0K");
         assert_eq!(format(12e9), "12.0B");
