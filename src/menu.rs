@@ -346,7 +346,7 @@ fn button<'a>(
         Button,
         Hovered::default(),
         BackgroundColor(ITEM),
-        children![words(label, 14.0, TEXT)],
+        children![words(label, 16.0, TEXT)],
     ));
     spawned.insert(observe(move |_: On<Activate>, mut menu: ResMut<Menu>| menu.pending.push(action)));
     spawned
@@ -358,7 +358,7 @@ impl Page<'_, '_> {
     }
 
     fn note(&mut self, text: impl Into<String>, color: Color) {
-        self.card.spawn(words(text, 13.0, color));
+        self.card.spawn(words(text, 14.0, color));
     }
 
     fn button(&mut self, label: &str, action: Action) {
@@ -370,7 +370,7 @@ impl Page<'_, '_> {
         self.card
             .spawn(Node { width: px(310), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, column_gap: px(8), ..default() })
             .with_children(|row| {
-                row.spawn(words(label, 13.0, DIM));
+                row.spawn(words(label, 14.0, DIM));
                 row.spawn(Node { column_gap: px(4), align_items: AlignItems::Center, ..default() })
                     .with_children(|controls| fill(controls, next));
             });
@@ -393,7 +393,7 @@ impl Page<'_, '_> {
                 button(controls, next, "<", Action::Step(field, -1), 40.0);
                 controls.spawn((
                     Node { width: px(96), justify_content: JustifyContent::Center, ..default() },
-                    children![words(settings.value(field), 13.0, TEXT)],
+                    children![words(settings.value(field), 14.0, TEXT)],
                 ));
                 button(controls, next, ">", Action::Step(field, 1), 40.0);
             });
