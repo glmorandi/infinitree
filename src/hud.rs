@@ -395,6 +395,7 @@ fn tap(
         return;
     }
     let now = time.elapsed_secs_f64();
+    // Visitors are only watched: a tap on one counts for whatever is behind it, with no reward or reaction of its own.
     let Some(gained) = game.tap(now) else { return };
     game.last_click = time.elapsed_secs();
     let touched = touches.answer(press.pointer.position, time.elapsed_secs());

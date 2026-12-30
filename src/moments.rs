@@ -1,4 +1,4 @@
-//! Rare sights with nothing to collect: a shooting star, fireflies, a fox asleep by the trunk.
+//! Rare sights with nothing to collect: a shooting star, fireflies, a fox asleep by the trunk, and visitors to the crown.
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -22,6 +22,41 @@ fn visit(secs: f32, (every, lasts): (f32, f32)) -> Option<(u64, f32)> {
     (0.0..1.0).contains(&k).then_some((window, k))
 }
 
+/// Visitors come every 10 to 15 minutes of played time, each for 40 seconds.
+const VISITOR_WINDOW: f64 = 750.0;
+const VISITOR_JITTER: f64 = 150.0;
+const VISITOR_LASTS: f64 = 40.0;
+
+/// Progress through a visit that began at `start`, if it is showing at `secs`.
+fn progress(start: f64, secs: f64) -> Option<f32> {
+    let k = (secs - start) / VISITOR_LASTS;
+    (0.0..1.0).contains(&k).then_some(k as f32)
+}
+
+/// Progress through the periodic visit that is showing at `secs`, if any.
+/// Each window's visit starts within its first 150 s, so gaps stay between 600 and 900 s.
+fn visitor_at(secs: f64) -> Option<f32> {
+    let window = (secs / VISITOR_WINDOW) as u64;
+    let start = window as f64 * VISITOR_WINDOW + Rng(window ^ 0x7131).next() as f64 * VISITOR_JITTER;
+    progress(start, secs)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Visitor {
+    /// Winged seeds that land in the crown of a stage 4 tree.
+    Seeds,
+    /// A being of light that circles and lands on the crown in stages 5 and 6.
+    Light,
+}
+
+fn visitor_for_stage(stage: usize) -> Option<Visitor> {
+    match stage {
+        4 => Some(Visitor::Seeds),
+        5 | 6 => Some(Visitor::Light),
+        _ => None,
+    }
+}
+
 #[derive(Component)]
 struct ShootingStar;
 
@@ -31,11 +66,17 @@ struct Firefly(f32);
 #[derive(Component)]
 struct Fox;
 
+#[derive(Component)]
+struct Guest {
+    visitor: Visitor,
+    phase: f32,
+}
+
 pub struct MomentsPlugin;
 
 impl Plugin for MomentsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup).add_systems(Update, (shoot, flicker, rest));
+        app.add_systems(Startup, setup).add_systems(Update, (shoot, flicker, rest, visitors));
     }
 }
 
@@ -70,6 +111,64 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
     let fox = commands.spawn((Fox, Touchable::on(Kind::Fox, 0.8), Transform::default(), Visibility::Hidden)).id();
     for (mesh, material, at, scale) in parts {
         commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::from_translation(at).with_scale(scale), ChildOf(fox)));
+    }
+
+    let seed = materials.add(coat(Color::srgb_u8(236, 214, 150)));
+    let wing = materials.add(light(1.2, 1.2, 1.0));
+    for i in 0..5 {
+        let phase = i as f32 / 5.0 * std::f32::consts::TAU;
+        commands
+            .spawn((Guest { visitor: Visitor::Seeds, phase }, Mesh3d(ball.clone()), MeshMaterial3d(seed.clone()), Transform::default(), Visibility::Hidden, NotShadowCaster))
+            .with_children(|c| {
+                for side in [-1.0, 1.0] {
+                    c.spawn((Mesh3d(ball.clone()), MeshMaterial3d(wing.clone()), Transform::from_translation(Vec3::new(0.0, 0.3, side * 0.6)).with_scale(Vec3::new(0.7, 0.08, 0.35)), NotShadowCaster));
+                }
+            });
+    }
+    let being = materials.add(light(2.5, 3.5, 6.0));
+    commands.spawn((Guest { visitor: Visitor::Light, phase: 0.0 }, Mesh3d(ball), MeshMaterial3d(being), Transform::default(), Visibility::Hidden, NotShadowCaster));
+}
+
+/// Where a visitor is at progress `k`: it circles in from afar, then settles on the crown.
+fn pose(k: f32, h: f32, phase: f32) -> Vec3 {
+    let settle = (k * 2.0).min(1.0);
+    let a = phase + std::f32::consts::TAU * 0.6 * k;
+    let orbit = Vec3::new(a.cos() * 1.6, 1.4, a.sin() * 1.6);
+    let crown = Vec3::new(phase.cos() * 0.3, 0.84, phase.sin() * 0.3);
+    orbit.lerp(crown, settle) * h
+}
+
+/// Seeds and the being of light come, settle on the crown and leave. Touching them does nothing extra.
+fn visitors(
+    look: Res<Look>,
+    game: Res<Game>,
+    settings: Res<Settings>,
+    mut stage_seen: Local<usize>,
+    mut arrived: Local<Option<f64>>,
+    mut q: Query<(&Guest, &mut Transform, &mut Visibility)>,
+) {
+    let stage = game.economy.stage();
+    // The first frame only remembers where a loaded game already is.
+    if *stage_seen != 0 && stage > *stage_seen && visitor_for_stage(stage).is_some() {
+        *arrived = Some(game.played);
+    }
+    *stage_seen = stage;
+    // A restart sets played back to zero, which ends any visit still pending.
+    if arrived.is_some_and(|start| game.played < start) {
+        *arrived = None;
+    }
+    let k = arrived.and_then(|start| progress(start, game.played)).or_else(|| visitor_at(game.played));
+    let h = by_stage(DISPLAY_HEIGHT, look.shown).max(1.0);
+    for (guest, mut t, mut visibility) in &mut q {
+        let Some(k) = k.filter(|_| visitor_for_stage(stage) == Some(guest.visitor) && !settings.reduce_motion) else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        visibility.set_if_neq(Visibility::Inherited);
+        let size = h * if guest.visitor == Visitor::Seeds { 0.02 } else { 0.05 };
+        let fade = (k * 10.0).min(1.0) * ((1.0 - k) * 10.0).min(1.0);
+        t.translation = pose(k, h, guest.phase);
+        t.scale = Vec3::splat(size * fade);
     }
 }
 
@@ -143,5 +242,36 @@ mod tests {
             let lasted = seen.len() as f32 * 0.1;
             assert!((lasted - FOX.1).abs() < 0.5, "window {window}: {lasted}");
         }
+    }
+
+    #[test]
+    fn visitors_come_every_ten_to_fifteen_minutes_and_stay_forty_seconds() {
+        let seen: Vec<bool> = (0..120_000).map(|i| visitor_at(i as f64 * 0.1).is_some()).collect();
+        let starts: Vec<usize> = (0..seen.len()).filter(|&i| seen[i] && (i == 0 || !seen[i - 1])).collect();
+        assert!(starts.len() >= 15, "{}", starts.len());
+        for pair in starts.windows(2) {
+            let gap = (pair[1] - pair[0]) as f64 * 0.1;
+            assert!((600.0..=900.0).contains(&gap), "gap {gap}");
+        }
+        for &start in &starts {
+            let lasted = seen[start..].iter().take_while(|&&s| s).count() as f64 * 0.1;
+            assert!((lasted - 40.0).abs() < 0.2, "lasted {lasted}");
+        }
+    }
+
+    #[test]
+    fn seeds_visit_stage_four_and_the_light_visits_five_and_six() {
+        assert_eq!(visitor_for_stage(3), None);
+        assert_eq!(visitor_for_stage(4), Some(Visitor::Seeds));
+        assert_eq!(visitor_for_stage(5), Some(Visitor::Light));
+        assert_eq!(visitor_for_stage(6), Some(Visitor::Light));
+    }
+
+    #[test]
+    fn a_stage_opens_with_one_visit_lasting_forty_seconds() {
+        assert!(progress(100.0, 99.9).is_none());
+        assert_eq!(progress(100.0, 100.0), Some(0.0));
+        assert!(progress(100.0, 139.9).is_some());
+        assert!(progress(100.0, 140.0).is_none());
     }
 }
