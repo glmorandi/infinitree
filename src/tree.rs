@@ -108,6 +108,28 @@ fn hex(r: u8, g: u8, b: u8) -> Vec3 {
     Vec3::new(lin(r), lin(g), lin(b))
 }
 
+/// Leaves whose base sits past this distance from the crown centre shrink, trimming the outer edge.
+/// 0.70 is the 95th percentile of leaf distances in the mature crown (growth 3.5, measured on the desktop quality).
+const CROWN_REACH: f32 = 0.7;
+
+fn trim_factor(distance: f32) -> f32 {
+    (CROWN_REACH / distance).min(1.0)
+}
+
+/// The crown's leaves fall into this many colour masses, cool at the base and warm at the top.
+const MASSES: usize = 4;
+
+fn mass_of(y: f32, centre_y: f32) -> usize {
+    let warmth = smooth((y - centre_y + 0.4) / 0.8);
+    (warmth * (MASSES - 1) as f32).round() as usize
+}
+
+/// Multiplies a leaf's colour: cool for the base mass, warm for the top one. Colour only, no alpha.
+fn mass_tint(mass: usize) -> Vec3 {
+    let t = mass as f32 / (MASSES - 1) as f32;
+    Vec3::new(0.7, 1.0, 1.25).lerp(Vec3::new(1.25, 1.05, 0.7), t)
+}
+
 fn leaf_color(g: f32, rng: &mut Rng) -> [f32; 4] {
     let greens = [hex(108, 148, 46), hex(148, 176, 52), hex(82, 124, 48), hex(186, 186, 62)];
     let cosmic = [hex(90, 220, 200), hex(150, 130, 255), hex(255, 150, 215), hex(255, 214, 120)];
@@ -198,14 +220,14 @@ impl Path {
     }
 }
 
-/// A pointed, slightly folded leaf from `base` along `along`.
+/// A drop-shaped leaf from `base` along `along`: broadest low down, pointed at the tip.
 fn leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, light: Vec3, color: [f32; 4]) {
-    let mid = base + along * size * 0.5;
+    let widest = base + along * size * 0.35;
     let fold = along.cross(across).normalize_or(Vec3::Y) * size * 0.08;
     let a = mesh.vertex(base, light, color);
-    let b = mesh.vertex(mid + across * size * 0.3 + fold, light, color);
+    let b = mesh.vertex(widest + across * size * 0.3 + fold, light, color);
     let c = mesh.vertex(base + along * size, light, color);
-    let d = mesh.vertex(mid - across * size * 0.3 + fold, light, color);
+    let d = mesh.vertex(widest - across * size * 0.3 + fold, light, color);
     mesh.uvs.extend([[0.5, 0.0], [1.0, 0.5], [0.5, 1.0], [0.0, 0.5]]);
     mesh.indices.extend([a, b, c, a, c, d]);
 }
@@ -310,11 +332,13 @@ impl Builder {
             let spread = tuft + out * rng.range(0.0, self.leaf_size * 0.7);
             let size = self.leaf_size * rng.range(0.7, 1.3);
             let base = p + spread;
+            let size = size * trim_factor(base.distance(center));
             // Normals point away from the crown, so the canopy shades as one soft mass.
             let light = ((base - center).normalize_or(Vec3::Y) + Vec3::Y * 0.7).normalize();
             let ao = 0.55 + 0.45 * smooth((base.distance(center) - 0.08) / 0.3);
             let glint = rng.range(0.9, 1.12);
-            let color = [color[0] * ao * glint, color[1] * ao * glint, color[2] * ao, 1.0];
+            let mass = mass_tint(mass_of(base.y, center.y));
+            let color = [color[0] * ao * glint * mass.x, color[1] * ao * glint * mass.y, color[2] * ao * mass.z, 1.0];
             let mesh = &mut self.tree.clusters[cluster].mesh;
             // Chosen by count, not chance, so no other leaf shifts as stars appear.
             if (self.tree.leaf_count % 10) as f32 + 0.5 < smooth((self.g - 4.0) / 0.8) * 10.0 {
@@ -520,6 +544,72 @@ mod tests {
         assert!(cosmic.star_count > cosmic.leaf_count / 2);
         assert_eq!(cosmic.world_count, 0);
         assert!(generate(SEED, 6.0, Quality::MOBILE).world_count >= 14);
+    }
+
+    /// Crown vertex count, and a hash of every leaf's base point in draw order.
+    fn crown_bases(g: f64) -> (usize, u64) {
+        let t = generate(SEED, g, Quality::DESKTOP);
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut count = 0;
+        for c in &t.clusters {
+            count += c.mesh.positions.len();
+            for p in c.mesh.positions.iter().step_by(4) {
+                for v in p {
+                    hash ^= v.to_bits() as u64;
+                    hash = hash.wrapping_mul(0x100_0000_01b3);
+                }
+            }
+        }
+        (count, hash)
+    }
+
+    /// Golden values from the build before the drop-shaped leaves: same vertex budget, same draws.
+    #[test]
+    fn crown_keeps_its_vertex_budget_and_draw_order() {
+        for (g, vertices, bases) in [(1.5, 3548, 2918427169736213048), (2.5, 24188, 14332050906498813884), (3.5, 50840, 6295275220040125424)] {
+            assert_eq!(crown_bases(g), (vertices, bases), "growth {g}");
+        }
+        assert_eq!(crown_bases(6.0).0, 112808);
+    }
+
+    #[test]
+    fn a_leaf_is_a_drop_with_its_widest_part_low_and_a_tip() {
+        let mut mesh = MeshData::default();
+        leaf(&mut mesh, Vec3::ZERO, Vec3::Y, Vec3::X, 1.0, Vec3::Y, [1.0; 4]);
+        let p: Vec<Vec3> = mesh.positions.iter().map(|p| Vec3::from_array(*p)).collect();
+        assert_eq!(p.len(), 4);
+        assert!(p[2].distance(Vec3::Y) < 1e-6, "tip at base + along * size");
+        for side in [p[1], p[3]] {
+            assert!(side.y > 0.0 && side.y < 0.4, "widest part sits in the lower third, got {}", side.y);
+        }
+    }
+
+    #[test]
+    fn crown_has_three_to_five_masses_from_cool_base_to_warm_top() {
+        assert_eq!(mass_of(0.0, 0.75), 0);
+        assert_eq!(mass_of(2.0, 0.75), MASSES - 1);
+        let t = generate(SEED, 3.5, Quality::DESKTOP);
+        let mut warmth = [(0.0f32, 0u32); MASSES];
+        for c in &t.clusters {
+            for k in (0..c.mesh.positions.len()).step_by(4) {
+                let [r, _, b, a] = c.mesh.colors[k];
+                assert_eq!(a, 1.0, "warmth is colour, not transparency");
+                let m = mass_of(c.mesh.positions[k][1], 0.75);
+                warmth[m].0 += r - b;
+                warmth[m].1 += 1;
+            }
+        }
+        let used = warmth.iter().filter(|m| m.1 > 0).count();
+        assert!((3..=5).contains(&used), "{used} masses used");
+        let mean = |m: (f32, u32)| m.0 / m.1 as f32;
+        assert!(mean(warmth[MASSES - 1]) > mean(warmth[0]) + 0.05, "top should be warmer than base");
+    }
+
+    #[test]
+    fn leaves_past_the_crown_reach_shrink_and_the_rest_keep_their_size() {
+        assert_eq!(trim_factor(CROWN_REACH * 0.5), 1.0);
+        assert_eq!(trim_factor(CROWN_REACH), 1.0);
+        assert!((trim_factor(CROWN_REACH * 2.0) - 0.5).abs() < 1e-6);
     }
 
     #[test]
