@@ -379,6 +379,14 @@ impl Builder {
     }
 }
 
+const TRUNK_RADIUS: [f32; 7] = [0.012, 0.026, 0.048, 0.072, 0.085, 0.092, 0.1];
+const TRUNK_FLARE: [f32; 7] = [0.2, 0.5, 0.9, 1.2, 1.2, 1.2, 1.2];
+
+/// Trunk radius where it meets the ground, flare included, in tree units.
+pub fn foot_radius(g: f32) -> f32 {
+    by_stage(TRUNK_RADIUS, g) * (1.0 + by_stage(TRUNK_FLARE, g))
+}
+
 pub fn generate(seed: u64, growth: f64, quality: Quality) -> Tree {
     let g = growth as f32;
     let mut b = Builder {
@@ -391,9 +399,9 @@ pub fn generate(seed: u64, growth: f64, quality: Quality) -> Tree {
 
     // Trunk
     let height = by_stage([0.55, 0.8, 0.95, 1.0, 1.05, 1.08, 1.1], g);
-    let radius = by_stage([0.012, 0.026, 0.048, 0.072, 0.085, 0.092, 0.1], g);
+    let radius = by_stage(TRUNK_RADIUS, g);
     let trunk = Path::new(Vec3::ZERO, Vec3::Y, Vec3::Y, height, [radius, radius * 0.22], &mut rng);
-    trunk.tube(&mut b.tree.wood, quality.sides + 4, bark_color(g), by_stage([0.2, 0.5, 0.9, 1.2, 1.2, 1.2, 1.2], g));
+    trunk.tube(&mut b.tree.wood, quality.sides + 4, bark_color(g), by_stage(TRUNK_FLARE, g));
 
     const PRIMARIES: usize = 14;
     for i in 0..=PRIMARIES {
