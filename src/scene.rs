@@ -79,6 +79,15 @@ struct Orb {
     phase: f32,
 }
 
+/// Motes gather around the crown, in tree heights, so the open sky stays clear.
+const CROWN_CENTRE: Vec3 = Vec3::new(0.0, 1.1, 0.0);
+const CROWN_REACH: f32 = 0.75;
+
+fn mote_origin(rng: &mut Rng) -> Vec3 {
+    let dir = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).normalize_or_zero();
+    CROWN_CENTRE + dir * CROWN_REACH * rng.next().cbrt()
+}
+
 /// Appears once growth passes `from`.
 #[derive(Component)]
 struct FromGrowth {
@@ -489,8 +498,8 @@ fn setup(
         ..default()
     });
     let orb = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
-    for i in 0..(70 / detail) {
-        let origin = Vec3::new(rng.range(-1.0, 1.0), rng.range(0.1, 1.2), rng.range(-1.0, 0.8));
+    for i in 0..(40 / detail) {
+        let origin = mote_origin(&mut rng);
         commands.spawn((
             Mesh3d(orb.clone()),
             MeshMaterial3d(glow.clone()),
@@ -901,6 +910,15 @@ pub fn grown_back(from: f32, target: f32, secs: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::economy::THRESHOLDS;
+
+    #[test]
+    fn motes_gather_around_the_crown() {
+        let mut rng = Rng(21);
+        for _ in 0..500 {
+            let origin = mote_origin(&mut rng);
+            assert!((origin - CROWN_CENTRE).length() <= CROWN_REACH + 1e-4, "{origin}");
+        }
+    }
 
     #[test]
     fn only_a_long_absence_that_adds_a_geometry_step_comes_back() {
