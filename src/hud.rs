@@ -8,6 +8,7 @@ use crate::audio::Chime;
 use crate::feel::Pop;
 use crate::economy::{self, Economy, HELPERS, STAGE_NAMES, UPGRADES};
 use crate::finale::Finale;
+use crate::scene::{Look, stage_seen};
 use crate::tree::by_stage;
 use crate::menu::{Menu, MenuSystems, Screen};
 use crate::settings::{ADMIRE, PAUSE, Settings, TAP, key_name};
@@ -221,10 +222,12 @@ fn setup(mut commands: Commands) {
                 Encore,
                 corner(Label::Encore),
                 Backing(INK_SOFT),
-                observe(|_: On<Activate>, mut finale: ResMut<Finale>, mut toast: ResMut<Toast>, mut chime: MessageWriter<Chime>| {
+                observe(|_: On<Activate>, mut finale: ResMut<Finale>, mut look: ResMut<Look>, mut toast: ResMut<Toast>, mut chime: MessageWriter<Chime>| {
                     chime.write(Chime::Menu);
                     if finale.replay_growth().is_some() {
                         finale.skip();
+                    } else if look.returning() {
+                        look.skip_return();
                     } else {
                         toast.admiring = false;
                     }
@@ -423,6 +426,7 @@ fn announce(
     mut chime: MessageWriter<Chime>,
     menu: Res<Menu>,
     game: Res<Game>,
+    look: Res<Look>,
     time: Res<Time>,
 ) {
     if toast.generation != game.generation {
@@ -434,10 +438,11 @@ fn announce(
     }
     let now = time.elapsed_secs();
     let e = &game.economy;
-    let (stage, helpers) = (e.stage(), e.helpers);
+    let (stage, helpers) = (stage_seen(look.back, e), e.helpers);
+    let ended = e.ended() && look.back.is_none();
     let message = if toast.stage == 0 {
         (game.welcome > 0.0).then(|| format!("Welcome back.\nYour tree gathered {} Essence.", economy::format(game.welcome)))
-    } else if stage > toast.stage && !e.ended() {
+    } else if stage > toast.stage && !ended {
         chime.write(Chime::Milestone);
         Some(STAGE_NAMES[stage - 1].to_string())
     } else if helpers > toast.helpers {
@@ -445,12 +450,12 @@ fn announce(
     } else {
         None
     };
-    if toast.stage != 0 && e.ended() && !toast.ended {
+    if toast.stage != 0 && ended && !toast.ended {
         chime.write(Chime::Milestone);
     }
     toast.stage = stage;
     toast.helpers = helpers;
-    toast.ended = e.ended();
+    toast.ended = ended;
     if let Some(m) = message {
         toast.text = m;
         toast.since = now;
@@ -475,10 +480,11 @@ fn fade(toast: Res<Toast>, time: Res<Time>, mut q: Query<(&Label, &mut TextColor
 fn ending(
     toast: Res<Toast>,
     finale: Res<Finale>,
+    look: Res<Look>,
     mut card: Single<&mut Node, With<EndingCard>>,
     mut encore: Single<&mut Node, (With<Encore>, Without<EndingCard>)>,
 ) {
-    let wanted = if finale.replay_growth().is_some() || (finale.credits() && toast.admiring) { Display::Flex } else { Display::None };
+    let wanted = if finale.replay_growth().is_some() || look.returning() || (finale.credits() && toast.admiring) { Display::Flex } else { Display::None };
     if encore.display != wanted {
         encore.display = wanted;
     }
@@ -514,7 +520,7 @@ fn wait(cost: f64, essence: f64, rate: f64) -> String {
     format!("    {}", duration(((cost - essence) / rate).ceil()))
 }
 
-fn labels(game: Res<Game>, finale: Res<Finale>, toast: Res<Toast>, admiring: Res<Admiring>, settings: Res<Settings>, mut q: Query<(&Label, &mut Text)>) {
+fn labels(game: Res<Game>, finale: Res<Finale>, look: Res<Look>, toast: Res<Toast>, admiring: Res<Admiring>, settings: Res<Settings>, mut q: Query<(&Label, &mut Text)>) {
     let e = &game.economy;
     for (label, mut text) in &mut q {
         let value = match *label {
@@ -532,7 +538,7 @@ fn labels(game: Res<Game>, finale: Res<Finale>, toast: Res<Toast>, admiring: Res
             Label::Hint if e.levels[0] == 0 && e.can_buy(0) && e.lifetime < 200.0 => "The watering can is ready".into(),
             Label::Hint => String::new(),
             Label::Toast => toast.text.clone(),
-            Label::Encore => if finale.replay_growth().is_some() { "Skip" } else { "Credits" }.into(),
+            Label::Encore => if finale.replay_growth().is_some() || look.returning() { "Skip" } else { "Credits" }.into(),
             Label::Admire => if admiring.0 { "Show menu" } else { "Admire" }.into(),
             Label::Pause => format!("Menu ({})", key_name(settings.keys[PAUSE])),
             Label::Sound => if game.muted { "Sound off" } else { "Sound on" }.into(),
