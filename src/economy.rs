@@ -258,9 +258,14 @@ mod tests {
         o
     }
 
-    /// Plays like a person: the best value, or something affordable if that is over 90 s away.
-    /// Returns minutes to the ending and the longest wait between purchases, in seconds.
     fn play(clicks: impl Fn(u32) -> f64) -> (f64, u32) {
+        play_watched(clicks, |_, _| {})
+    }
+
+    /// Plays like a person: the best value, or something affordable if that is over 90 s away.
+    /// `watch` sees the economy after each second's purchases.
+    /// Returns minutes to the ending and the longest wait between purchases, in seconds.
+    fn play_watched(clicks: impl Fn(u32) -> f64, mut watch: impl FnMut(u32, &Economy)) -> (f64, u32) {
         let mut e = Economy::default();
         let (mut bought_at, mut longest) = (0, 0);
         for t in 0..40_000u32 {
@@ -292,8 +297,30 @@ mod tests {
                 longest = longest.max(t - bought_at);
                 bought_at = t;
             }
+            watch(t, &e);
         }
         (f64::INFINITY, longest)
+    }
+
+    #[test]
+    fn estimate_never_rises_during_a_simulated_playthrough() {
+        let curves: [fn(u32) -> f64; 3] = [
+            |t| if t < 600 { 3.0 } else if t < 1800 { 1.5 } else { 0.3 },
+            |_| 4.0,
+            |t| if t < 900 { 3.0 } else { 0.02 },
+        ];
+        for clicks in curves {
+            let mut previous: Option<(usize, f64)> = None;
+            play_watched(clicks, |t, e| {
+                let (stage, estimate) = (e.stage(), e.secs_to_next_stage());
+                if let (Some((s, before)), Some(now)) = (previous, estimate)
+                    && s == stage
+                {
+                    assert!(now <= before + 1e-9, "estimate rose from {before} to {now} at {t}s in stage {stage}");
+                }
+                previous = estimate.map(|now| (stage, now));
+            });
+        }
     }
 
     #[test]
