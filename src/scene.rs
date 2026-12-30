@@ -184,6 +184,14 @@ fn ground_height(r: f32) -> f32 {
     t * t * 7.0
 }
 
+/// The colour of the meadow at a point, in sRGB bytes.
+fn meadow(x: f32, z: f32) -> [u8; 3] {
+    // Broad patches by position: per-vertex noise on a polar grid streaks into rays.
+    let patch = (x * 0.31).sin() * (z * 0.27).cos() + (x * 0.09 + z * 0.13).sin();
+    let dry = ((x * 0.47 + z * 0.21).sin() * (z * 0.39 - x * 0.12).sin()).max(0.0);
+    [(66.0 + patch * 4.0 + dry * 6.0) as u8, (106.0 + patch * 4.0 + dry * 4.0) as u8, (64.0 + dry * 4.0) as u8]
+}
+
 fn ground() -> Mesh {
     const RINGS: u32 = 40;
     const SIDES: u32 = 72;
@@ -198,10 +206,7 @@ fn ground() -> Mesh {
             d.normals.push([0.0, 1.0, 0.0]);
             // Broad patches by position: per-vertex noise on a polar grid streaks into rays.
             let (x, z) = (r * a.cos(), r * a.sin());
-            let patch = (x * 0.31).sin() * (z * 0.27).cos() + (x * 0.09 + z * 0.13).sin();
-            let dry = ((x * 0.47 + z * 0.21).sin() * (z * 0.39 - x * 0.12).sin()).max(0.0);
-            let green = [(80.0 + patch * 9.0 + dry * 30.0) as u8, (122.0 + patch * 9.0 + dry * 6.0) as u8, (52.0 + dry * 8.0) as u8];
-            d.colors.push(linear(green));
+            d.colors.push(linear(meadow(x, z)));
             d.uvs.push([x / 1.7, z / 1.7]);
             d.tangents.push([1.0, 0.0, 0.0, -1.0]);
         }
@@ -869,6 +874,27 @@ mod tests {
             shown = ease_toward(shown, 6.0, k);
         }
         assert_eq!(tree::step_of(f64::from(shown)), tree::step_of(6.0), "shown {shown}");
+    }
+
+    #[test]
+    fn the_meadow_recedes_behind_the_crown_and_its_clearing_is_faint() {
+        // The crown's greens, as tree.rs paints them in sRGB.
+        let crown = [[108.0, 148.0, 46.0], [148.0, 176.0, 52.0], [82.0, 124.0, 48.0], [186.0, 186.0, 62.0]];
+        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let warmth = |c: [f32; 3]| c[0] - c[2];
+        let mean = |f: &dyn Fn([f32; 3]) -> f32, cs: &[[f32; 3]]| cs.iter().map(|&c| f(c)).sum::<f32>() / cs.len() as f32;
+        let meadow_pixels: Vec<[f32; 3]> = (-60..=60)
+            .flat_map(|i| (-60..=60).map(move |j| (i as f32 * 2.0, j as f32 * 2.0)))
+            .map(|(x, z)| meadow(x, z).map(f32::from))
+            .collect();
+        let crown_mean_luma = mean(&luma, &crown);
+        let meadow_mean_luma = mean(&luma, &meadow_pixels);
+        assert!(meadow_mean_luma + 30.0 <= crown_mean_luma, "value: meadow {meadow_mean_luma} crown {crown_mean_luma}");
+        let (crown_warmth, meadow_warmth) = (mean(&warmth, &crown), mean(&warmth, &meadow_pixels));
+        assert!(meadow_warmth + 30.0 <= crown_warmth, "temperature: meadow {meadow_warmth} crown {crown_warmth}");
+        let lumas = meadow_pixels.iter().map(|&c| luma(c));
+        let (lo, hi) = lumas.fold((f32::MAX, f32::MIN), |(lo, hi), l| (lo.min(l), hi.max(l)));
+        assert!(hi - lo <= 20.0, "clearing: luma spans {lo}..{hi}");
     }
 
     #[test]
