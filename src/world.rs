@@ -340,7 +340,6 @@ fn helpers(
     // 2: mushroom ring
     let cap = materials.add(StandardMaterial {
         base_color: Color::srgb_u8(214, 86, 70),
-        emissive: LinearRgba::rgb(0.5, 0.12, 0.08),
         perceptual_roughness: 0.6,
         ..default()
     });
