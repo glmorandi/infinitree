@@ -65,6 +65,8 @@ pub fn stage_start(stage: usize) -> f64 {
     if stage <= 1 { 0.0 } else { THRESHOLDS[stage - 2] }
 }
 
+/// Decisão (ticket 09): renda base pequena até a primeira fonte; o preço da primeira fonte (300) não muda.
+const IDLE_RATE: f64 = 0.5;
 const PASSIVE_PER_CLICK: f64 = 0.05;
 pub const AWAY_CAP_SECS: f64 = 30.0 * 60.0;
 pub const CLICKS_PER_SEC_CAP: u32 = 10;
@@ -80,7 +82,8 @@ pub struct Economy {
 
 impl Economy {
     pub fn rate(&self) -> f64 {
-        let base: f64 = (1..6).map(|i| self.levels[i] as f64 * UPGRADES[i].output).sum();
+        let sources: f64 = (1..6).map(|i| self.levels[i] as f64 * UPGRADES[i].output).sum();
+        let base = if sources > 0.0 { sources } else { IDLE_RATE };
         base * self.joined().map(|h| h.passive).product::<f64>()
     }
 
@@ -312,6 +315,23 @@ mod tests {
             assert!((180.0..=305.0).contains(&minutes), "{normal:?} {keen:?} {idle:?}");
             assert!(wait <= 8 * 60, "{normal:?} {keen:?} {idle:?}");
         }
+    }
+
+    #[test]
+    fn essence_trickles_in_before_the_first_source() {
+        let mut e = Economy::default();
+        assert!(e.rate() > 0.0);
+        e.tick(60.0);
+        assert!(e.essence > 0.0);
+        assert_eq!(e.essence, e.lifetime);
+    }
+
+    #[test]
+    fn first_source_costs_300_and_replaces_the_trickle() {
+        let mut e = Economy::default();
+        assert_eq!(e.cost(1), Some(300.0));
+        e.levels[1] = 1;
+        assert_eq!(e.rate(), 2.0);
     }
 
     #[test]
