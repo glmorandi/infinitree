@@ -53,7 +53,6 @@ pub struct Tree {
     /// Stage 6: small planets hanging from the branches.
     pub worlds: MeshData,
     pub world_count: usize,
-    pub star_count: usize,
     /// Branch ends, where the last blossoms open.
     pub tips: Vec<Vec3>,
     pub branch_count: usize,
@@ -231,29 +230,22 @@ impl Path {
     }
 }
 
-/// A drop-shaped leaf from `base` along `along`: broadest low down, pointed at the tip.
-fn leaf(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, light: Vec3, color: [f32; 4]) {
-    let widest = base + along * size * 0.35;
-    let fold = along.cross(across).normalize_or(Vec3::Y) * size * 0.08;
-    let a = mesh.vertex(base, light, color);
-    let b = mesh.vertex(widest + across * size * 0.3 + fold, light, color);
-    let c = mesh.vertex(base + along * size, light, color);
-    let d = mesh.vertex(widest - across * size * 0.3 + fold, light, color);
-    mesh.uvs.extend([[0.5, 0.0], [1.0, 0.5], [0.5, 1.0], [0.0, 0.5]]);
-    mesh.indices.extend([a, b, c, a, c, d]);
-}
-
-/// Two thin crossed blades: what a leaf becomes among the stars.
-fn star(mesh: &mut MeshData, centre: Vec3, along: Vec3, across: Vec3, size: f32, light: Vec3, color: [f32; 4]) {
-    let bright = [color[0] * 1.3, color[1] * 1.3, color[2] * 1.3, color[3]];
-    for (long, short) in [(along, across), (across, along)] {
-        let (long, short) = (long * size * 0.65, short * size * 0.1);
-        let n = mesh.positions.len() as u32;
-        for p in [centre - long, centre + short, centre + long, centre - short] {
-            mesh.vertex(p, light, bright);
-            mesh.uvs.push([0.5, 0.5]);
-        }
-        mesh.indices.extend([n, n + 1, n + 2, n, n + 2, n + 3]);
+/// A puff: a round leaf cluster, domed so it reads as a soft mass rather than a flat card.
+fn puff(mesh: &mut MeshData, base: Vec3, along: Vec3, across: Vec3, size: f32, light: Vec3, color: [f32; 4]) {
+    const RIM: u32 = 12;
+    let up = along.cross(across).normalize_or(Vec3::Y);
+    let at = |u: f32, v: f32, height: f32| base + along * size * u + across * size * v + up * size * height;
+    let centre = mesh.vertex(at(0.5, 0.0, 0.3), light, color);
+    mesh.uvs.push([0.5, 0.5]);
+    let first = mesh.positions.len() as u32;
+    for k in 0..RIM {
+        let angle = k as f32 / RIM as f32 * std::f32::consts::TAU;
+        let (u, v) = (0.5 + 0.42 * angle.cos(), 0.42 * angle.sin());
+        mesh.vertex(at(u, v, 0.0), light, color);
+        mesh.uvs.push([0.5 + 0.5 * v, u]);
+    }
+    for k in 0..RIM {
+        mesh.indices.extend([centre, first + k, first + (k + 1) % RIM]);
     }
 }
 
@@ -354,13 +346,7 @@ impl Builder {
             let mass = mass_tint(mass_of(base.y, center.y));
             let color = [color[0] * ao * glint * mass.x, color[1] * ao * glint * mass.y, color[2] * ao * mass.z, 1.0];
             let mesh = &mut self.tree.clusters[cluster].mesh;
-            // Chosen by count, not chance, so no other leaf shifts as stars appear.
-            if (self.tree.leaf_count % 10) as f32 + 0.5 < smooth((self.g - 4.0) / 0.8) * 10.0 {
-                star(mesh, base, along, across, size, light, color);
-                self.tree.star_count += 1;
-            } else {
-                leaf(mesh, base, along, across, size, light, color);
-            }
+            puff(mesh, base, along, across, size, light, color);
             self.tree.leaf_count += 1;
             }
         }
@@ -466,7 +452,7 @@ pub fn generate(seed: u64, growth: f64, quality: Quality) -> Tree {
         if g < 1.0 {
             seed_leaf(mesh, tip, along, Vec3::Z, seed_size, fold, color);
         } else {
-            leaf(mesh, tip, along, Vec3::Z, seed_size, Vec3::Y, color);
+            puff(mesh, tip, along, Vec3::Z, seed_size, Vec3::Y, color);
         }
         b.tree.leaf_count += 1;
     }
@@ -551,13 +537,20 @@ mod tests {
     }
 
     #[test]
-    fn stars_and_worlds_belong_to_the_last_stages() {
-        let early = generate(SEED, 4.0, Quality::MOBILE);
-        assert_eq!((early.star_count, early.world_count), (0, 0));
-        let cosmic = generate(SEED, 5.0, Quality::MOBILE);
-        assert!(cosmic.star_count > cosmic.leaf_count / 2);
-        assert_eq!(cosmic.world_count, 0);
+    fn worlds_belong_to_the_last_stages() {
+        assert_eq!(generate(SEED, 4.0, Quality::MOBILE).world_count, 0);
+        assert_eq!(generate(SEED, 5.0, Quality::MOBILE).world_count, 0);
         assert!(generate(SEED, 6.0, Quality::MOBILE).world_count >= 14);
+    }
+
+    #[test]
+    fn a_puff_is_a_domed_disc_around_its_middle() {
+        let mut mesh = MeshData::default();
+        puff(&mut mesh, Vec3::ZERO, Vec3::Y, Vec3::X, 1.0, Vec3::Y, [1.0; 4]);
+        let p: Vec<Vec3> = mesh.positions.iter().map(|p| Vec3::from_array(*p)).collect();
+        assert_eq!(p.len(), 13, "a middle vertex and twelve rim points");
+        assert!(p[0].z < p[1].z, "the middle is lifted along the normal, which points to -Z here");
+        assert_eq!(mesh.indices.len(), 12 * 3);
     }
 
     /// Crown vertex count, and a hash of every leaf's base point in draw order.
@@ -577,25 +570,13 @@ mod tests {
         (count, hash)
     }
 
-    /// Golden values from the build before the drop-shaped leaves: same vertex budget, same draws.
+    /// Golden values for the puff leaves: vertex budget and draw order, pinned so later edits show up here.
     #[test]
     fn crown_keeps_its_vertex_budget_and_draw_order() {
-        for (g, vertices, bases) in [(1.5, 3548, 2918427169736213048), (2.5, 24188, 14332050906498813884), (3.5, 50840, 6295275220040125424)] {
+        for (g, vertices, bases) in [(1.5, 11531, 15168787323875184163), (2.5, 78611, 14385759697630358385), (3.5, 165230, 6316706582827667609)] {
             assert_eq!(crown_bases(g), (vertices, bases), "growth {g}");
         }
-        assert_eq!(crown_bases(6.0).0, 112808);
-    }
-
-    #[test]
-    fn a_leaf_is_a_drop_with_its_widest_part_low_and_a_tip() {
-        let mut mesh = MeshData::default();
-        leaf(&mut mesh, Vec3::ZERO, Vec3::Y, Vec3::X, 1.0, Vec3::Y, [1.0; 4]);
-        let p: Vec<Vec3> = mesh.positions.iter().map(|p| Vec3::from_array(*p)).collect();
-        assert_eq!(p.len(), 4);
-        assert!(p[2].distance(Vec3::Y) < 1e-6, "tip at base + along * size");
-        for side in [p[1], p[3]] {
-            assert!(side.y > 0.0 && side.y < 0.4, "widest part sits in the lower third, got {}", side.y);
-        }
+        assert_eq!(crown_bases(6.0).0, 183326);
     }
 
     #[test]
