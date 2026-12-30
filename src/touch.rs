@@ -1,7 +1,7 @@
 //! Things in the world that answer a touch. Every touch earns the same Essence and sound;
 //! a target only adds a short reaction on top.
 
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
@@ -35,6 +35,14 @@ const BIG_GAP: f32 = 60.0;
 const VARIATIONS: u32 = 3;
 /// Shortcut: a guess until measured on a phone; the sparks of one touch must stay under it.
 const MAX_SPARKS: usize = 160;
+/// A touch that strays farther than this from where it began is a drag, not a tap.
+const DRAG_LIMIT: f32 = 10.0;
+/// How far a drag can turn the camera, each way; it adds to the camera's own sway.
+const SWING_LIMIT: f32 = 35.0 * PI / 180.0;
+/// Shortcut: a guess until measured on a phone; radians of turn per pixel dragged.
+const SWING_PER_PX: f32 = 0.005;
+/// Time for half of a drag's turn to fade after release.
+const SWING_HALF_LIFE: f32 = 0.5;
 
 /// A place in the world that answers a touch. `at` and `reach` are in the entity's own units.
 #[derive(Component, Clone, Copy)]
@@ -106,6 +114,35 @@ impl Reactions {
 /// Whether `extra` more sparks fit under the cap alongside `existing`.
 pub fn room(existing: usize, extra: usize) -> bool {
     existing + extra <= MAX_SPARKS
+}
+
+/// Whether a touch that strayed `travel` px from where it began still counts as a tap.
+pub fn is_tap(travel: f32) -> bool {
+    travel <= DRAG_LIMIT
+}
+
+/// The camera's drag turn after a horizontal drag of `dx` px, kept within the limit.
+pub fn swing_after(yaw: f32, dx: f32) -> f32 {
+    (yaw - dx * SWING_PER_PX).clamp(-SWING_LIMIT, SWING_LIMIT)
+}
+
+/// The drag turn left after `dt` seconds with the finger up.
+pub fn settle(yaw: f32, dt: f32) -> f32 {
+    yaw * 0.5f32.powf(dt / SWING_HALF_LIFE)
+}
+
+/// The touch in progress on the tree: where it began, how far it has strayed, and whether a finger is down.
+#[derive(Resource, Default)]
+pub struct Gesture {
+    pub origin: Vec2,
+    pub travel: f32,
+    pub down: bool,
+}
+
+/// The camera's turn from dragging in admire mode, in radians; zero when at rest.
+#[derive(Resource, Default)]
+pub struct Swing {
+    pub yaw: f32,
 }
 
 /// Everything a touch needs to find what it landed on and answer it.
@@ -256,5 +293,28 @@ mod tests {
     fn sparks_stop_at_the_global_cap() {
         assert!(room(MAX_SPARKS - 10, 10));
         assert!(!room(MAX_SPARKS - 9, 10));
+    }
+
+    #[test]
+    fn a_touch_that_strays_more_than_10_px_is_a_drag_not_a_tap() {
+        assert!(is_tap(10.0));
+        assert!(!is_tap(10.5));
+    }
+
+    #[test]
+    fn a_drag_turns_the_camera_35_degrees_each_way_at_most() {
+        let limit = 35f32.to_radians();
+        assert!((swing_after(0.0, 10_000.0) + limit).abs() < 1e-6);
+        assert!((swing_after(0.0, -10_000.0) - limit).abs() < 1e-6);
+        assert!((swing_after(limit, -50.0) - limit).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_camera_turns_back_to_rest_within_3_seconds_of_release() {
+        let mut yaw = 35f32.to_radians();
+        for _ in 0..180 {
+            yaw = settle(yaw, 1.0 / 60.0);
+        }
+        assert!(yaw.abs() < 1f32.to_radians(), "{yaw}");
     }
 }
