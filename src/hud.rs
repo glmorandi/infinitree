@@ -338,21 +338,39 @@ fn setup(mut commands: Commands) {
     ));
 
     // Centred messages that never block taps.
-    for (label, top, size) in [(Label::Toast, 18.0, 20.0), (Label::Hint, 76.0, 15.0)] {
-        commands.spawn((
-            InGame,
-            Node {
-                position_type: PositionType::Absolute,
-                top: percent(top),
-                left: px(24),
-                right: px(24),
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            Pickable::IGNORE,
-            children![(label, text(size, TEXT), TextLayout::justify(Justify::Center), Pickable::IGNORE)],
-        ));
-    }
+    // Under the essence panel, clear of the canopy; its veil fades with the words.
+    commands.spawn((
+        InGame,
+        Label::Toast,
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(158),
+            left: px(14),
+            max_width: px(280),
+            ..rounded(16.0, UiRect::axes(px(14), px(9)))
+        },
+        Text::default(),
+        TextFont { font_size: FontSize::Px(20.0), ..default() },
+        TextColor(TEXT),
+        TextLayout::justify(Justify::Left),
+        shadow(),
+        BackgroundColor(INK.with_alpha(0.0)),
+        Pickable::IGNORE,
+    ));
+
+    commands.spawn((
+        InGame,
+        Node {
+            position_type: PositionType::Absolute,
+            top: percent(76.0),
+            left: px(24),
+            right: px(24),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        Pickable::IGNORE,
+        children![(Label::Hint, text(17.0, TEXT), TextLayout::justify(Justify::Center), Pickable::IGNORE)],
+    ));
 }
 
 fn corner_text(words: &'static str) -> impl Bundle {
@@ -478,15 +496,16 @@ fn announce(
     }
 }
 
-/// Messages breathe in and out instead of popping.
-fn fade(toast: Res<Toast>, time: Res<Time>, mut q: Query<(&Label, &mut TextColor, &mut TextShadow)>) {
+/// Messages breathe in and out instead of popping, veil included.
+fn fade(toast: Res<Toast>, time: Res<Time>, mut q: Query<(&Label, &mut TextColor, &mut TextShadow, &mut BackgroundColor)>) {
     let now = time.elapsed_secs();
     let alpha = ((now - toast.since) / 0.8).min((toast.until - now) / 1.2).clamp(0.0, 1.0);
-    for (label, mut color, mut shade) in &mut q {
+    for (label, mut color, mut shade, mut veil) in &mut q {
         if matches!(label, Label::Toast) {
             color.0 = TEXT.with_alpha(alpha);
             shade.color = Color::srgba(0.0, 0.0, 0.0, 0.5 * alpha);
         }
+            veil.0 = INK.with_alpha(INK.alpha() * alpha);
     }
 }
 
