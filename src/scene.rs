@@ -14,7 +14,7 @@ use crate::finale::{Blossom, Finale, blossom_mesh};
 use crate::menu::Menu;
 use crate::settings::{self, Settings};
 use crate::textures::{Surface, Textures};
-use crate::touch::{Gesture, Kind, Swing, Touchable, settle};
+use crate::touch::{Gestures, Kind, Swing, Touchable, settle};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
 use crate::wind::{Meadow, Wind};
 
@@ -227,23 +227,48 @@ fn soil() -> Mesh {
     to_mesh(d)
 }
 
+/// Flower heads per cluster: a cluster reads as a patch, a scatter reads as confetti.
+const FLOWERS_PER_CLUSTER: usize = 24;
+
 /// Thin triangles scattered on a disc: grass blades, or small flower heads.
 #[allow(clippy::too_many_arguments)]
 fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palette: &[[u8; 3]], head: bool, seed: u64) -> Mesh {
     let mut rng = Rng(seed);
     let mut d = MeshData::default();
+    // Flowers gather in clusters on the lush patches, one colour to each cluster.
+    let spread = 0.4 + radius * 0.1;
+    let clusters: Vec<Vec2> = if head {
+        (0..count / FLOWERS_PER_CLUSTER + 1)
+            .map(|_| loop {
+                let p = Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)) * (inner + radius * rng.next().sqrt());
+                if rng.next() < tuft_density(p.x, p.y) {
+                    break p;
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     for _ in 0..count {
-        let (r, a) = loop {
-            let r = inner + radius * rng.next();
-            let a = rng.range(0.0, std::f32::consts::TAU);
-            // Flowers stay evenly scattered; grass thins out on the bare soil between the patches.
-            if head || rng.next() < tuft_density(r * a.cos(), r * a.sin()) {
-                break (r, a);
-            }
+        let (r, a, cluster) = if head {
+            let k = (rng.next() * clusters.len() as f32) as usize % clusters.len();
+            let p = clusters[k] + Vec2::from_angle(rng.range(0.0, std::f32::consts::TAU)) * spread * rng.next().sqrt();
+            (p.length(), p.y.atan2(p.x), k)
+        } else {
+            let (r, a) = loop {
+                let r = inner + radius * rng.next();
+                let a = rng.range(0.0, std::f32::consts::TAU);
+                // Grass thins out on the bare soil between the patches.
+                if rng.next() < tuft_density(r * a.cos(), r * a.sin()) {
+                    break (r, a);
+                }
+            };
+            (r, a, 0)
         };
         let base = Vec3::new(r * a.cos(), ground_height(r), r * a.sin());
         let h = height * rng.range(0.5, 1.4);
-        let color = linear(palette[(rng.next() * palette.len() as f32) as usize % palette.len()]);
+        let index = if head { cluster } else { (rng.next() * palette.len() as f32) as usize };
+        let color = linear(palette[index % palette.len()]);
         let turn = rng.range(0.0, std::f32::consts::TAU);
         let side = Vec3::new(turn.cos(), 0.0, turn.sin()) * width;
         let lean = Vec3::new(rng.range(-0.3, 0.3), 1.0, rng.range(-0.3, 0.3)) * h;
@@ -260,7 +285,7 @@ fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palet
             vertex(centre + Vec3::Y * width * 0.3, [heart[0], heart[1], heart[2], 0.6]);
             for k in 0..10 {
                 let a = turn + k as f32 / 10.0 * std::f32::consts::TAU;
-                let reach = if k % 2 == 0 { width * 1.15 } else { width * 0.45 };
+                let reach = if k % 2 == 0 { width * 1.15 } else { width * 0.62 };
                 vertex(centre + Vec3::new(a.cos(), 0.0, a.sin()) * reach, color);
             }
             for k in 0..10 {
@@ -269,7 +294,7 @@ fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palet
         } else {
             let ground = linear(meadow(base.x, base.z));
             // Halfway to the soil green, so the tips read less yellow.
-            let tip = [0, 1, 2].map(|i| (color[i] + ground[i]) * 0.65);
+            let tip = [0, 1, 2].map(|i| (color[i] + ground[i]) * 0.5);
             let across = side.cross(Vec3::Y);
             for (k, (shift, bend)) in [(Vec3::ZERO, Vec3::ZERO), (side * 2.5, side * 4.0 - across * 2.0), (across * 2.5 - side, across * 3.0 - side * 3.0)].into_iter().enumerate() {
                 let tall = 1.0 - k as f32 * 0.2;
@@ -311,18 +336,18 @@ fn tuft_density(x: f32, z: f32) -> f32 {
 fn ground() -> Mesh {
     const RINGS: u32 = 40;
     const SIDES: u32 = 72;
-    let mut rng = Rng(11);
     let mut d = MeshData::default();
     for ring in 0..=RINGS {
         let r = (ring as f32 / RINGS as f32).powf(1.7) * MEADOW_RADIUS;
         for s in 0..SIDES {
             let a = s as f32 / SIDES as f32 * std::f32::consts::TAU;
-            let wobble = if ring > 20 { rng.range(-0.8, 0.8) } else { 0.0 };
+            // Slow, smooth undulation for the far hills; random jitter read as noise on the horizon.
+            let wobble = if ring > 20 { 0.8 * (3.0 * a).sin() * (5.0 * a + r * 0.07).cos() } else { 0.0 };
             d.positions.push([r * a.cos(), ground_height(r) + wobble, r * a.sin()]);
             d.normals.push([0.0, 1.0, 0.0]);
             let (x, z) = (r * a.cos(), r * a.sin());
             d.colors.push(linear(meadow(x, z)));
-            d.uvs.push([x / 1.7, z / 1.7]);
+            d.uvs.push([x / 10.0, z / 10.0]);
             d.tangents.push([1.0, 0.0, 0.0, -1.0]);
         }
     }
@@ -442,7 +467,7 @@ fn setup(
         Camera3d::default(),
         Tonemapping::TonyMcMapface,
         ColorGrading { global: ColorGradingGlobal { temperature: 0.01, post_saturation: 1.04, ..default() }, ..default() },
-        Bloom { intensity: 0.12, ..Bloom::NATURAL },
+        Bloom { intensity: 0.12, ..Bloom::OLD_SCHOOL },
         DistanceFog::default(),
         Transform::from_xyz(0.0, 0.8, 2.0),
     ));
@@ -557,11 +582,11 @@ fn setup(
     // Drifting motes of light.
     let glow = materials.add(StandardMaterial {
         base_color: Color::BLACK,
-        emissive: LinearRgba::rgb(5.0, 4.2, 1.8),
+        emissive: LinearRgba::rgb(2.5, 2.1, 0.9),
         ..default()
     });
     let orb = meshes.add(Sphere::new(1.0).mesh().ico(1).unwrap());
-    for i in 0..(40 / detail) {
+    for i in 0..(24 / detail) {
         let origin = mote_origin(&mut rng);
         commands.spawn((
             Mesh3d(orb.clone()),
@@ -674,7 +699,7 @@ fn graphics(
     **shade = if contact_shade_shown(&settings) { Visibility::Inherited } else { Visibility::Hidden };
     commands.entity(*camera).insert((
         if settings.smooth_edges(*device) { Msaa::Sample4 } else { Msaa::Off },
-        Bloom { intensity: if low { 0.0 } else { 0.12 }, ..Bloom::NATURAL },
+        Bloom { intensity: if low { 0.0 } else { 0.12 }, ..Bloom::OLD_SCHOOL },
     ));
     for (material, normal) in &bumps.0 {
         if let Some(mut m) = materials.get_mut(material) {
@@ -826,7 +851,7 @@ fn camera(
     window: Single<&Window>,
     settings: Res<Settings>,
     finale: Res<Finale>,
-    gesture: Res<Gesture>,
+    gestures: Res<Gestures>,
     mut swing: ResMut<Swing>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
 ) {
@@ -838,7 +863,7 @@ fn camera(
     let still = settings.reduce_motion;
     let swell = if still { 1.0 } else { 1.0 + (look.cheer * std::f32::consts::PI).sin() * 0.22 };
     let distance = (h * by_stage([2.1, 2.6, 2.75, 2.75, 3.15, 3.3, 3.4], look.shown) + 0.2) * back * swell * (1.0 + finale.pull() / back) * f32::from(settings.zoom) / 100.0 * sprout_closeness(look.shown);
-    if !gesture.down {
+    if !gestures.any_down() {
         swing.yaw = settle(swing.yaw, time.delta_secs());
     }
     let sway = if settings.sway && !still { (time.elapsed_secs() * 0.05).sin() * 0.35 } else { 0.0 };

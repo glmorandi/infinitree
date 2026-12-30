@@ -345,7 +345,6 @@ fn helpers(
     // 2: mushroom ring
     let cap = materials.add(StandardMaterial {
         base_color: Color::srgb_u8(214, 86, 70),
-        emissive: LinearRgba::rgb(0.5, 0.12, 0.08),
         perceptual_roughness: 0.6,
         ..default()
     });
@@ -524,9 +523,9 @@ pub fn spiral(rng: &mut Rng, dots: usize, radius: f32, rim: Vec3) -> Mesh {
 
 fn leaves(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, game: Res<Game>) {
     let mesh = meshes.add(wing_mesh(1.0, 0.45, 0.45));
-    let colours = [[214, 164, 62], [186, 190, 74], [212, 122, 54]]
+    let colours = [[108, 148, 46], [148, 176, 52], [82, 124, 48]]
         .map(|[r, g, b]| materials.add(StandardMaterial { base_color: Color::srgb_u8(r, g, b), cull_mode: None, perceptual_roughness: 0.9, ..default() }));
-    let count = if game.mobile { 10 } else { 24 };
+    let count = if game.mobile { 6 } else { 12 };
     for i in 0..count {
         commands.spawn((
             Falling(i as f32 / count as f32),

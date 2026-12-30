@@ -130,11 +130,22 @@ fn mass_tint(mass: usize) -> Vec3 {
     Vec3::new(0.7, 1.0, 1.25).lerp(Vec3::new(1.25, 1.05, 0.7), t)
 }
 
-fn leaf_color(g: f32, rng: &mut Rng) -> [f32; 4] {
+/// The full wheel of hues at `hue` (0..1), softened toward white so the crown stays cozy.
+fn rainbow(hue: f32) -> Vec3 {
+    let channel = |n: f32| {
+        let k = (n + hue * 6.0).rem_euclid(6.0);
+        k.min(4.0 - k).clamp(0.0, 1.0)
+    };
+    let srgb = Vec3::new(channel(5.0), channel(3.0), channel(1.0));
+    let lin = |c: f32| (0.3 + 0.7 * c).powf(2.2);
+    Vec3::new(lin(srgb.x), lin(srgb.y), lin(srgb.z))
+}
+
+/// Greens vary by tuft; as the tree grows each tuft turns to the rainbow hue of its side of the crown.
+fn leaf_color(g: f32, hue: f32, rng: &mut Rng) -> [f32; 4] {
     let greens = [hex(108, 148, 46), hex(148, 176, 52), hex(82, 124, 48), hex(186, 186, 62)];
-    let cosmic = [hex(90, 220, 200), hex(150, 130, 255), hex(255, 150, 215), hex(255, 214, 120)];
     let i = (rng.next() * 4.0) as usize % 4;
-    let c = greens[i].lerp(cosmic[i], smooth((g - 3.6) / 1.8));
+    let c = greens[i].lerp(rainbow(hue), smooth((g - 3.6) / 1.8));
     [c.x, c.y, c.z, 1.0]
 }
 
@@ -321,7 +332,10 @@ impl Builder {
             let (p, dir, _) = path.at(rng.range(0.25, 1.0));
             // A tuft of three reads as foliage where a single blade reads as confetti.
             let tuft = Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.7, 1.0), rng.range(-1.0, 1.0)) * self.leaf_size * 1.7;
-            let color = leaf_color(self.g, &mut rng);
+            let offset = p + tuft - center;
+            let hue = offset.z.atan2(offset.x) / std::f32::consts::TAU + 0.5;
+            let color = leaf_color(self.g, hue, &mut rng);
+            let trim = trim_factor((p + tuft).distance(center));
             for _ in 0..3 {
             if self.tree.leaf_count + 2 >= self.quality.max_leaves {
                 return;
@@ -332,7 +346,7 @@ impl Builder {
             let spread = tuft + out * rng.range(0.0, self.leaf_size * 0.7);
             let size = self.leaf_size * rng.range(0.7, 1.3);
             let base = p + spread;
-            let size = size * trim_factor(base.distance(center));
+            let size = size * trim;
             // Normals point away from the crown, so the canopy shades as one soft mass.
             let light = ((base - center).normalize_or(Vec3::Y) + Vec3::Y * 0.7).normalize();
             let ao = 0.55 + 0.45 * smooth((base.distance(center) - 0.08) / 0.3);
@@ -447,7 +461,7 @@ pub fn generate(seed: u64, growth: f64, quality: Quality) -> Tree {
     let fold = 1.0 - smooth((g - 0.5) / 0.5);
     for side in [Vec3::X, Vec3::NEG_X] {
         let along = (side + Vec3::Y * 0.55).normalize();
-        let color = leaf_color(g, &mut rng);
+        let color = leaf_color(g, 0.0, &mut rng);
         let mesh = &mut b.tree.clusters[PRIMARIES].mesh;
         if g < 1.0 {
             seed_leaf(mesh, tip, along, Vec3::Z, seed_size, fold, color);
