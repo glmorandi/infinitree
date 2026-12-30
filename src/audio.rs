@@ -252,12 +252,18 @@ impl Score {
     }
 
     /// The layer that is fully audible now. A stage change fades the old layer out, then rests before the new one.
+    /// A stage that releases nothing keeps the current layer, except stage 1, which a restart returns to.
     fn layers(&mut self, stage: usize, dt: f32) -> Option<usize> {
         if stage != self.stage {
             self.stage = stage;
-            self.audible = None;
-            self.next = layer_for(stage);
-            self.wait = FADE + self.rng.range(REST.0, REST.1);
+            if let Some(layer) = layer_for(stage) {
+                self.audible = None;
+                self.next = Some(layer);
+                self.wait = FADE + self.rng.range(REST.0, REST.1);
+            } else if stage == 1 {
+                self.audible = None;
+                self.next = None;
+            }
         }
         if self.next.is_some() {
             self.wait -= dt;
@@ -415,11 +421,21 @@ mod tests {
     }
 
     #[test]
-    fn the_last_stage_silences_the_music() {
+    fn the_last_layer_plays_on_through_the_last_stage() {
+        let mut score = Score::new(3);
+        score.layers(5, 0.0);
+        assert_eq!(first_heard(&mut score, 5).1, 3);
+        assert!((0..100).all(|_| score.layers(6, 1.0) == Some(3)));
+    }
+
+    #[test]
+    fn a_restart_to_the_first_stage_silences_the_last_layer() {
         let mut score = Score::new(3);
         score.layers(5, 0.0);
         first_heard(&mut score, 5);
-        assert!((0..100).all(|_| score.layers(6, 1.0).is_none()));
+        score.layers(6, 0.0);
+        assert_eq!(score.layers(1, 0.0), None);
+        assert!((0..100).all(|_| score.layers(1, 1.0).is_none()));
     }
 
     #[test]
