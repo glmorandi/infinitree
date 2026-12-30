@@ -467,7 +467,7 @@ fn setup(
         Camera3d::default(),
         Tonemapping::TonyMcMapface,
         ColorGrading { global: ColorGradingGlobal { temperature: 0.01, post_saturation: 1.04, ..default() }, ..default() },
-        Bloom { intensity: 0.12, ..Bloom::NATURAL },
+        Bloom { intensity: 0.12, ..Bloom::OLD_SCHOOL },
         DistanceFog::default(),
         Transform::from_xyz(0.0, 0.8, 2.0),
     ));
@@ -699,7 +699,7 @@ fn graphics(
     **shade = if contact_shade_shown(&settings) { Visibility::Inherited } else { Visibility::Hidden };
     commands.entity(*camera).insert((
         if settings.smooth_edges(*device) { Msaa::Sample4 } else { Msaa::Off },
-        Bloom { intensity: if low { 0.0 } else { 0.12 }, ..Bloom::NATURAL },
+        Bloom { intensity: if low { 0.0 } else { 0.12 }, ..Bloom::OLD_SCHOOL },
     ));
     for (material, normal) in &bumps.0 {
         if let Some(mut m) = materials.get_mut(material) {
