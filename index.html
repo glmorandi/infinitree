@@ -20,6 +20,21 @@
 <body>
   <p id="status" role="status">Planting the seed…</p>
   <main><canvas id="game" aria-label="Infinitree: tap the tree to help it grow"></canvas></main>
+  <script>
+    // Bevy creates its audio context before any gesture, and browsers keep it suspended until one.
+    // Resuming inside a gesture handler is the only way to unblock it, and the game cannot reach that context.
+    const audioContexts = [];
+    const NativeAudioContext = window.AudioContext;
+    window.AudioContext = class extends NativeAudioContext {
+      constructor(...args) {
+        super(...args);
+        audioContexts.push(this);
+      }
+    };
+    const resumeOnGesture = () => audioContexts.forEach((c) => c.state === 'suspended' && c.resume());
+    for (const type of ['pointerdown', 'keydown', 'touchend']) addEventListener(type, resumeOnGesture, true);
+    window.audioStates = () => audioContexts.map((c) => c.state);
+  </script>
   <script type="module">
     import init from './infinitree.js';
     const status = document.getElementById('status');
