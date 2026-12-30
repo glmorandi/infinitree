@@ -335,7 +335,7 @@ fn setup(
             ..default()
         },
         CascadeShadowConfigBuilder { num_cascades: 1, maximum_distance: 80.0, first_cascade_far_bound: 80.0, ..default() }.build(),
-        Transform::from_xyz(5.0, 7.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(5.2, 6.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.spawn((TreeRoot, Touchable { kind: Kind::Canopy, at: Vec3::new(0.0, 0.65, 0.0), reach: 0.4 }, Transform::default(), Visibility::default()));
     let land = commands.spawn((Land, Transform::default(), Visibility::default())).id();
