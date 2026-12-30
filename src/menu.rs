@@ -7,6 +7,7 @@ use bevy::ui_widgets::{Activate, Button, observe};
 
 use crate::audio::Chime;
 use crate::feel::Pop;
+use crate::hud::stage_line;
 use crate::settings::{ACTIONS, Device, Field, PAUSE, Settings, key_name};
 use crate::{Game, save};
 
@@ -463,8 +464,12 @@ fn draw(
                         if let Some(notice) = game.notice {
                             page.note(notice, DIM);
                         }
+                        if started {
+                            page.note(stage_line(&game.economy), DIM);
+                        }
                         page.button(if started { "Continue" } else { "Begin" }, Action::Play);
                         if started {
+                            page.note("Another tree can be planted any time.", SAGE);
                             page.button("New tree", Action::AskNew);
                         }
                         page.button("Settings", Action::OpenSettings);
