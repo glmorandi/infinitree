@@ -6,7 +6,7 @@ The player clicks to nurture the tree and buys upgrades until it mostly grows by
 
 ## Rules
 1. A click or tap on the scene gives `(1 + watering level) × helper tap bonus + 5% of the passive rate` Essence.
-2. Each source adds `level × output` Essence per second, multiplied by every helper's growth bonus. A source can be bought once its stage is reached.
+2. Each source adds `level × output` Essence per second, multiplied by every helper's growth bonus. Until the first source is bought, a base trickle of 0.5 Essence per second applies. A source can be bought once its stage is reached.
 3. Level n+1 costs `base cost × growth^n`. Every upgrade has a maximum level.
 4. **Essence** is spent on upgrades. **Lifetime Essence** only increases; it sets tree size and stage.
 5. A stage starts when lifetime Essence reaches its threshold. Reaching the last threshold starts the ending, once.
@@ -69,6 +69,7 @@ The minutes assume 3 clicks/s for 10 minutes, 1.5 until minute 30, then 0.3. A c
 - Do waits of up to 8 minutes late in the game feel calm or dull? Playtest.
 
 ## History
+- 2026-12-30: added a base trickle of 0.5 Essence/s until the first source is bought (the first source still costs 300), so a run does not start at zero.
 - 2026-12-30: doubled the base cost of Mycelium, Gentle rain and Starlight, so their levels 1, 10 and 25 spread out after unlock (in the normal run: 2.7 to 4.5 minutes from level 1 to 10, and 8.3 to 22.2 from 10 to 25). The target playthrough widened to 3–6 hours.
 - 2026-12-27: added helpers, earlier Morning dew, new costs and thresholds, to remove waits of up to 42 minutes.
 - 2026-12-27: designed and implemented.
