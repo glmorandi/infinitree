@@ -60,6 +60,8 @@ struct Bumps(Vec<(Handle<StandardMaterial>, Handle<Image>)>);
 
 /// Island radius as a share of the meadow.
 const ISLAND: f32 = 0.17;
+/// Radius of the meadow before the island shrinks it.
+const MEADOW_RADIUS: f32 = 120.0;
 
 /// Soil radius is the trunk foot, held between a floor of 0,24 and a ceiling of 0,25 of the tree height.
 /// The ceiling applies from stage 2 and also holds at stage 3 (decided in ticket 15).
@@ -79,9 +81,10 @@ fn current_soil_radius(shown: f32) -> f32 {
 }
 
 /// Moves a pebble out with the soil: position and size grow by the radius's share of the floor.
-fn pebble_transform(at_floor: &Transform, radius: f32) -> Transform {
+/// The position stops at the island rim, so no pebble ends up past the meadow.
+fn pebble_transform(at_floor: &Transform, radius: f32, rim: f32) -> Transform {
     let k = radius / SOIL_FLOOR;
-    let xz = Vec2::new(at_floor.translation.x, at_floor.translation.z) * k;
+    let xz = (Vec2::new(at_floor.translation.x, at_floor.translation.z) * k).clamp_length_max(rim);
     Transform {
         translation: Vec3::new(xz.x, ground_height(xz.length()), xz.y),
         rotation: at_floor.rotation,
@@ -298,7 +301,7 @@ fn ground() -> Mesh {
     let mut rng = Rng(11);
     let mut d = MeshData::default();
     for ring in 0..=RINGS {
-        let r = (ring as f32 / RINGS as f32).powf(1.7) * 120.0;
+        let r = (ring as f32 / RINGS as f32).powf(1.7) * MEADOW_RADIUS;
         for s in 0..SIDES {
             let a = s as f32 / SIDES as f32 * std::f32::consts::TAU;
             let wobble = if ring > 20 { rng.range(-0.8, 0.8) } else { 0.0 };
@@ -796,8 +799,9 @@ fn scale_soil(look: Res<Look>, mut soil: Single<&mut Transform, With<Soil>>) {
 
 fn scale_pebbles(look: Res<Look>, mut pebbles: Query<(&Pebble, &mut Transform)>) {
     let radius = current_soil_radius(look.shown);
+    let rim = MEADOW_RADIUS * island_scale(look.shown);
     for (pebble, mut transform) in &mut pebbles {
-        *transform = pebble_transform(&pebble.at_floor, radius);
+        *transform = pebble_transform(&pebble.at_floor, radius, rim);
     }
 }
 
@@ -869,9 +873,13 @@ fn sky(
     ambient.brightness = by_stage([750.0, 700.0, 700.0, 700.0, 750.0, 520.0, 600.0], g);
 }
 
+fn island_scale(shown: f32) -> f32 {
+    let k = ((shown - 3.0) / 1.0).clamp(0.0, 1.0);
+    1.0 + (ISLAND - 1.0) * k * k * (3.0 - 2.0 * k)
+}
+
 fn island(look: Res<Look>, mut land: Single<&mut Transform, With<Land>>) {
-    let k = ((look.shown - 3.0) / 1.0).clamp(0.0, 1.0);
-    let s = 1.0 + (ISLAND - 1.0) * k * k * (3.0 - 2.0 * k);
+    let s = island_scale(look.shown);
     // Hills flatten with the island, so its rim stays level with the rock.
     land.scale = Vec3::new(s, s * s, s);
 }
@@ -1128,12 +1136,20 @@ mod tests {
     #[test]
     fn the_near_pebbles_grow_with_the_soil_radius() {
         let at_floor = Transform::from_xyz(0.5, 0.0, 0.0).with_scale(Vec3::splat(0.04));
-        let start = pebble_transform(&at_floor, SOIL_FLOOR);
+        let start = pebble_transform(&at_floor, SOIL_FLOOR, f32::INFINITY);
         assert!(start.translation.distance(at_floor.translation) < 1e-6, "broto: mesma posição de antes");
         assert!(start.scale.distance(at_floor.scale) < 1e-6, "broto: mesmo tamanho de antes");
-        let grown = pebble_transform(&at_floor, SOIL_FLOOR * 2.0);
+        let grown = pebble_transform(&at_floor, SOIL_FLOOR * 2.0, f32::INFINITY);
         assert!((grown.translation.x - 1.0).abs() < 1e-6, "{}", grown.translation);
         assert!((grown.scale.x - 0.08).abs() < 1e-6, "{}", grown.scale);
+    }
+
+    #[test]
+    fn the_near_pebbles_stay_inside_the_island_at_the_final_stage() {
+        let rim = MEADOW_RADIUS * island_scale(6.0);
+        let far_out = Transform::from_xyz(0.8, 0.0, 0.0).with_scale(Vec3::splat(0.05));
+        let placed = pebble_transform(&far_out, current_soil_radius(6.0), rim);
+        assert!(placed.translation.xz().length() <= rim + 1e-4, "{} > {rim}", placed.translation.xz().length());
     }
 
     #[test]
