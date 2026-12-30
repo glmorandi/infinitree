@@ -3,6 +3,7 @@
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
+use crate::Game;
 use crate::scene::{DISPLAY_HEIGHT, Look, daylight};
 use crate::settings::Settings;
 use crate::touch::{Kind, Touchable};
@@ -73,8 +74,8 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
 }
 
 /// Crosses the sky when it is dark enough to see: at night, or above the clouds.
-fn shoot(look: Res<Look>, time: Res<Time>, settings: Res<Settings>, mut q: Single<(&mut Transform, &mut Visibility), With<ShootingStar>>) {
-    let secs = time.elapsed_secs();
+fn shoot(look: Res<Look>, game: Res<Game>, settings: Res<Settings>, mut q: Single<(&mut Transform, &mut Visibility), With<ShootingStar>>) {
+    let secs = game.played as f32;
     let (_, night) = daylight(if settings.day_cycle { secs } else { 0.0 }, look.shown);
     let seen = visit(secs, STAR).filter(|_| !settings.reduce_motion && (night > 0.3 || look.shown > 3.8));
     let (t, visibility) = &mut *q;
@@ -90,9 +91,9 @@ fn shoot(look: Res<Look>, time: Res<Time>, settings: Res<Settings>, mut q: Singl
 }
 
 /// Low over the grass on earthly nights.
-fn flicker(look: Res<Look>, time: Res<Time>, settings: Res<Settings>, mut q: Query<(&Firefly, &mut Transform, &mut Visibility)>) {
+fn flicker(look: Res<Look>, game: Res<Game>, time: Res<Time>, settings: Res<Settings>, mut q: Query<(&Firefly, &mut Transform, &mut Visibility)>) {
     let secs = time.elapsed_secs();
-    let (_, night) = daylight(if settings.day_cycle { secs } else { 0.0 }, look.shown);
+    let (_, night) = daylight(if settings.day_cycle { game.played as f32 } else { 0.0 }, look.shown);
     let h = by_stage(DISPLAY_HEIGHT, look.shown).max(1.0);
     let s = if settings.reduce_motion { 0.0 } else { secs * 0.3 };
     for (fly, mut t, mut visibility) in &mut q {
@@ -107,10 +108,10 @@ fn flicker(look: Res<Look>, time: Res<Time>, settings: Res<Settings>, mut q: Que
 }
 
 /// Now and then, while the tree stands in a meadow.
-fn rest(look: Res<Look>, time: Res<Time>, mut q: Single<(&mut Transform, &mut Visibility), With<Fox>>) {
+fn rest(look: Res<Look>, game: Res<Game>, time: Res<Time>, mut q: Single<(&mut Transform, &mut Visibility), With<Fox>>) {
     let secs = time.elapsed_secs();
     let g = look.shown;
-    let here = visit(secs, FOX).filter(|_| (0.8..3.0).contains(&g));
+    let here = visit(game.played as f32, FOX).filter(|_| (0.8..3.0).contains(&g));
     let (t, visibility) = &mut *q;
     visibility.set_if_neq(if here.is_some() { Visibility::Inherited } else { Visibility::Hidden });
     let Some((_, k)) = here else { return };
@@ -125,6 +126,12 @@ fn rest(look: Res<Look>, time: Res<Time>, mut q: Single<(&mut Transform, &mut Vi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_firefly_night_comes_near_five_and_three_quarter_minutes_played() {
+        let first = (0..7000).map(|i| i as f32 * 0.1).find(|&s| daylight(s, 0.0).1 > 0.2).unwrap();
+        assert!((first / 60.0 - 5.7).abs() < 0.1, "{first}");
+    }
 
     #[test]
     fn each_window_holds_one_visit_of_the_stated_length() {
