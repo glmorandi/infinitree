@@ -171,14 +171,15 @@ fn scatter(count: usize, inner: f32, radius: f32, height: f32, width: f32, palet
                 d.indices.extend([n, n + 1 + k, n + 1 + (k + 1) % 10]);
             }
         } else {
-            let tint = |k: f32, free: f32| [color[0] * k, color[1] * k, color[2] * k, free];
             let ground = linear(soil(base.x, base.z));
+            // Halfway to the soil green, so the tips read less yellow.
+            let tip = [0, 1, 2].map(|i| (color[i] + ground[i]) * 0.65);
             let across = side.cross(Vec3::Y);
             for (k, (shift, bend)) in [(Vec3::ZERO, Vec3::ZERO), (side * 2.5, side * 4.0 - across * 2.0), (across * 2.5 - side, across * 3.0 - side * 3.0)].into_iter().enumerate() {
                 let tall = 1.0 - k as f32 * 0.2;
                 vertex(base + shift - side, [ground[0], ground[1], ground[2], 0.0]);
                 vertex(base + shift + side, [ground[0], ground[1], ground[2], 0.0]);
-                vertex(base + shift + bend + lean * tall, tint(1.3, 1.0));
+                vertex(base + shift + bend + lean * tall, [tip[0], tip[1], tip[2], 1.0]);
                 let m = n + 3 * k as u32;
                 d.indices.extend([m, m + 1, m + 2]);
             }
