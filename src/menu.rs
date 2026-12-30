@@ -506,7 +506,9 @@ fn draw(
                     Screen::Paused => {
                         page.title("Paused", TITLE);
                         // Pausing saves, so closing the tab here loses nothing.
-                        if save::store(&game) {
+                        if game.preview {
+                            page.note("This view is not saved.", INK_SOFT);
+                        } else if save::store(&game) {
                             page.note("Your tree is saved.", LEAF);
                         } else {
                             page.note("This browser is not keeping your progress.", INK_SOFT);
@@ -538,8 +540,13 @@ fn draw(
                         page.button("Restore defaults", Action::RestoreDefaults(tab));
                     }
                     Screen::Farewell => {
-                        page.title("Your tree is saved", TITLE);
-                        page.note("It is safe to close this tab.", INK_SOFT);
+                        if game.preview {
+                            page.title("This view was not saved", TITLE);
+                            page.note("Your saved tree is as you left it.", INK_SOFT);
+                        } else {
+                            page.title("Your tree is saved", TITLE);
+                            page.note("It is safe to close this tab.", INK_SOFT);
+                        }
                         page.button("Back", Action::ToTitle);
                     }
                     Screen::Playing => {}
