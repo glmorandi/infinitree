@@ -12,7 +12,7 @@ use crate::scene::{Look, stage_seen};
 use crate::tree::by_stage;
 use crate::menu::{Menu, MenuSystems, Screen};
 use crate::settings::{ADMIRE, PAUSE, Settings, TAP, key_name};
-use crate::touch::{Gesture, Kind, Reactions, Swing, Touches, is_tap, swing_after};
+use crate::touch::{Gestures, Kind, Reactions, Swing, Touches, swing_after};
 use crate::world::Bought;
 use crate::{Game, save};
 
@@ -107,7 +107,7 @@ impl Plugin for HudPlugin {
         app.init_resource::<Toast>()
             .init_resource::<Admiring>()
             .init_resource::<Reactions>()
-            .init_resource::<Gesture>()
+            .init_resource::<Gestures>()
             .add_systems(Startup, setup)
             .add_systems(Update, (key_tap, announce, labels, shop, layout, ending, journey, float_text, fade, admire, backing).after(MenuSystems));
     }
@@ -403,29 +403,29 @@ fn key_tap(
     }
 }
 
-fn press_tree(press: On<PointerPress>, mut gesture: ResMut<Gesture>) {
-    *gesture = Gesture { origin: press.pointer.position, travel: 0.0, down: true };
+fn press_tree(press: On<PointerPress>, mut gestures: ResMut<Gestures>) {
+    gestures.press(press.pointer.id, press.pointer.position);
 }
 
 /// Dragging in admire mode turns the camera; in any mode it can stop the touch from counting as a tap.
-fn drag_tree(dragged: On<PointerDrag>, mut gesture: ResMut<Gesture>, mut swing: ResMut<Swing>, admiring: Res<Admiring>, menu: Res<Menu>) {
-    gesture.travel = gesture.travel.max(dragged.distance.length());
+fn drag_tree(dragged: On<PointerDrag>, mut gestures: ResMut<Gestures>, mut swing: ResMut<Swing>, admiring: Res<Admiring>, menu: Res<Menu>) {
+    gestures.drag(dragged.pointer.id, dragged.distance.length());
     if admiring.0 && menu.playing() {
         swing.yaw = swing_after(swing.yaw, dragged.delta.x);
     }
 }
 
-fn lift_tree(_: On<PointerDragEnd>, mut gesture: ResMut<Gesture>) {
-    gesture.down = false;
+fn lift_tree(lifted: On<PointerDragEnd>, mut gestures: ResMut<Gestures>) {
+    gestures.cancel(lifted.pointer.id);
 }
 
-fn cancel_tree(_: On<PointerCancel>, mut gesture: ResMut<Gesture>) {
-    gesture.down = false;
+fn cancel_tree(cancelled: On<PointerCancel>, mut gestures: ResMut<Gestures>) {
+    gestures.cancel(cancelled.pointer.id);
 }
 
 #[allow(clippy::too_many_arguments)]
 fn tap(
-    _: On<PointerRelease>,
+    released: On<PointerRelease>,
     mut commands: Commands,
     mut game: ResMut<Game>,
     mut chime: MessageWriter<Chime>,
@@ -434,20 +434,19 @@ fn tap(
     menu: Res<Menu>,
     mut count: Local<u32>,
     mut touches: Touches<'_, '_>,
-    mut gesture: ResMut<Gesture>,
+    mut gestures: ResMut<Gestures>,
 ) {
-    let tapped = gesture.down && is_tap(gesture.travel);
-    gesture.down = false;
-    if !tapped || !menu.playing() {
+    let Some(origin) = gestures.release(released.pointer.id) else { return };
+    if !menu.playing() {
         return;
     }
     let now = time.elapsed_secs_f64();
     // Visitors are only watched: a tap on one counts for whatever is behind it, with no reward or reaction of its own.
     let Some(gained) = game.tap(now) else { return };
     game.last_click = time.elapsed_secs();
-    let touched = touches.answer(gesture.origin, time.elapsed_secs());
+    let touched = touches.answer(origin, time.elapsed_secs());
     chime.write(if touched == Kind::Mushrooms { Chime::Bell } else { Chime::Tap });
-    let at = gesture.origin / scale.0;
+    let at = origin / scale.0;
     // Fan the numbers out so fast taps stay readable.
     *count = count.wrapping_add(1);
     let aside = (*count * 17 % 41) as f32 - 20.0;
