@@ -14,7 +14,7 @@ use crate::finale::{Blossom, Finale, blossom_mesh};
 use crate::menu::Menu;
 use crate::settings::{self, Settings};
 use crate::textures::{Surface, Textures};
-use crate::touch::{Kind, Touchable};
+use crate::touch::{Gesture, Kind, Swing, Touchable, settle};
 use crate::tree::{self, MeshData, Quality, Rng, by_stage};
 use crate::wind::{Meadow, Wind};
 
@@ -127,7 +127,7 @@ pub struct ScenePlugin;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, setup).add_systems(
+        app.init_resource::<Swing>().add_systems(Startup, setup).add_systems(
             Update,
             (graphics, ease, rebuild_tree, scale_tree, scale_soil, camera, sky, island, glow, reveal, sway, drift).chain(),
         );
@@ -754,6 +754,8 @@ fn camera(
     window: Single<&Window>,
     settings: Res<Settings>,
     finale: Res<Finale>,
+    gesture: Res<Gesture>,
+    mut swing: ResMut<Swing>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
 ) {
     let h = by_stage(DISPLAY_HEIGHT, look.shown);
@@ -764,7 +766,11 @@ fn camera(
     let still = settings.reduce_motion;
     let swell = if still { 1.0 } else { 1.0 + (look.cheer * std::f32::consts::PI).sin() * 0.22 };
     let distance = (h * by_stage([2.1, 2.6, 2.75, 2.75, 3.15, 3.3, 3.4], look.shown) + 0.2) * back * swell * (1.0 + finale.pull() / back) * f32::from(settings.zoom) / 100.0 * sprout_closeness(look.shown);
-    let yaw = if settings.sway && !still { (time.elapsed_secs() * 0.05).sin() * 0.35 } else { 0.0 };
+    if !gesture.down {
+        swing.yaw = settle(swing.yaw, time.delta_secs());
+    }
+    let sway = if settings.sway && !still { (time.elapsed_secs() * 0.05).sin() * 0.35 } else { 0.0 };
+    let yaw = sway + swing.yaw;
     let eye_y = h * by_stage([0.95, 0.7, 0.62, 0.55, 0.55, 0.55, 0.55], look.shown) + 0.08;
     camera.translation = Vec3::new(yaw.sin() * distance, eye_y, yaw.cos() * distance);
     // At the end the tree rises in the frame, leaving the lower half to the credits.
